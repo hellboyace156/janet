@@ -1,7 +1,7 @@
 import type { Config } from "../../shared/config.ts";
 import { aiJson, aiReady, all, AppError, asData, getSetting, randomCode, run, sha, type Env } from "../lib/core.ts";
 import { clip, key, norm, redact } from "../lib/text.ts";
-import { MIN, parseWhen, showTime } from "../lib/time.ts";
+import { local, MIN, parseWhen, showDate, showTime } from "../lib/time.ts";
 import { answer, contextPack, detectClient, forget, listClients, remember, search } from "./brain.ts";
 import { persona } from "./profile.ts";
 import { approve, dismiss, edit, latestPending } from "./proposals.ts";
@@ -45,6 +45,13 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   if (/^(xem )?(viec|viec hom nay|danh sach viec|cac viec|con gi|con viec gi|lich)\??$/.test(n)) {
     const t = await openTasks(env);
     return t.length ? t.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n") : "Không có việc nào đang mở.";
+  }
+  // Questions about the schedule are answered from stored tasks, never by the AI.
+  if (/^(check|kiem tra|xem|coi)\s+(giup\s+)?(lai\s+)?(lich|viec)\b/.test(n) || /^(lich|mai|ngay mai|tuan nay|sap toi)\b.*\b(co|con)\s+(\S+\s+)?(lich|viec|gi)\b/.test(n) || /^(anh|toi|minh|chi|em)?\s*(co|con)\s+(viec|lich)\s+(gi|nao)\b/.test(n)) {
+    const w = parseWhen(text, Date.now(), cfg.tz), t = await openTasks(env);
+    const same = w && !w.hasTime ? t.filter((x) => x.due && local(x.due, cfg.tz).date === local(w.at, cfg.tz).date) : t;
+    const head = w && !w.hasTime ? showDate(w.at, cfg.tz) + ": " : "";
+    return same.length ? `${head}${same.length} việc.\n${same.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n")}` : `${head}chưa có việc nào trong sổ của ${cfg.me}.`;
   }
   if (/^doi (het|tat ca)$/.test(n)) {
     const c = await moveAllToTomorrow(env, cfg);
@@ -94,7 +101,8 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   const got = await aiJson<{ reply?: string; do?: string; text?: string }>(env, cfg, {
     kind: "trò chuyện", system: await persona(env, cfg), max: 1500,
     prompt: `${nodes.length ? asData("ghi_chu", contextPack(nodes, 2000)) : ""}
-${tasks.length ? asData("viec_dang_mo", tasks.map((t) => taskLine(t, cfg.tz)).join("\n")) : ""}
+${asData("viec_dang_mo", tasks.map((t) => taskLine(t, cfg.tz)).join("\n") || "(không có việc nào)")}
+Thẻ <viec_dang_mo> là toàn bộ lịch và việc có thật. Hội thoại cũ không chứng minh một lịch đã được tạo. Không nói có lịch hay việc nào ngoài thẻ đó.
 ${asData("hoi_thoai_truoc", talk.map((t) => `${t.role === "owner" ? "Chủ nhân" : "JANET"}: ${clip(t.text, 300)}`).join("\n"))}
 Bây giờ là ${showTime(Date.now(), cfg.tz)}.
 Chủ nhân vừa nhắn: ${text}

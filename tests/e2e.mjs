@@ -170,7 +170,9 @@ await check("tasks: add, remind once, finish", async () => {
   assert.match(await say("lịch thứ 6 3h gọi chị Chiho"), /: gọi chị Chiho, 15:00/);
   assert.match(await say("đặt giúp anh lịch hẹn 26/12 7:30 thi đấu"), /: thi đấu, 07:30/);
   assert.equal(aiCalls.length, before);
-  await say("lịch mai có gì không?");
+  assert.match(await say("lịch mai có gì không?"), /1 việc\.\n.*test lại Janet/);
+  assert.match(await say("Check lịch xem có việc gì"), /3 việc/);
+  assert.equal(aiCalls.length, before);
   assert.equal((await get("/api/today")).tasks.length, 3);
   for (const t of (await get("/api/today")).tasks) await post(`/api/tasks/${t.id}`, { action: "dropped" });
 });
