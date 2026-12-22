@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "janet",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-10-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/hook/*", "/oauth/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "janet",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // One tick a minute: reminders are always checked, at most one heavier job runs per tick
+  // so a run stays inside the Free plan's CPU and query limits.
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    // "owner/repo" of the public template. Empty = update checks are off.
+    "UPDATE_REPO": "hellboyace156/janet"
+  },
+  "observability": { "enabled": true }
+}

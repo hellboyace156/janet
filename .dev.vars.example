@@ -1,0 +1,4 @@
+# Mã cài đặt: tự đặt một chuỗi khó đoán, từ 12 ký tự. Dùng MỘT lần ở trang /setup.
+SETUP_CODE=""
+# Khoá mã hoá: chuỗi ngẫu nhiên từ 24 ký tự. Đặt một lần, giữ nguyên, đừng chia sẻ.
+APP_KEY=""

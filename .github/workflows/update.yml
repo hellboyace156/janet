@@ -1,0 +1,27 @@
+# Pulls the newest JANET from the public template into this copy. Run it by hand from the Actions tab.
+# wrangler.jsonc is kept because it holds this copy's own database id; workflow files are kept because GitHub does not let this token change them.
+name: Update JANET
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the newest version
+        run: |
+          set -euo pipefail
+          repo=$(grep -oP '"UPDATE_REPO":\s*"\K[^"]*' wrangler.jsonc || true)
+          [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "UPDATE_REPO is empty in wrangler.jsonc"; exit 1; }
+          [ "$repo" != "$GITHUB_REPOSITORY" ] || { echo "This is the template itself."; exit 0; }
+          git clone --depth 1 "https://github.com/$repo" /tmp/new
+          rsync -a --delete --exclude .git --exclude .github --exclude wrangler.jsonc /tmp/new/ ./
+          version=$(grep -oP '"version":\s*"\K[0-9.]+' version.json)
+          git config user.name "janet-update"
+          git config user.email "janet-update@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && { echo "Already up to date."; exit 0; }
+          git commit -m "Update JANET to $version"
+          git push
