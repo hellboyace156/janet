@@ -60,10 +60,17 @@ async function setupOpen(env: Env) {
   return (await getSetting(env, "setup_used")) !== (await sha("setup:" + env.SETUP_CODE));
 }
 
+/** Says which secret is missing or too short, never how long it is. */
+const codeIssues = (env: Env) =>
+  ([["SETUP_CODE", 12], ["APP_KEY", 24]] as const).flatMap(([name, min]) => {
+    const v = env[name];
+    return !v ? [{ name, min, why: "missing" }] : v.length < min ? [{ name, min, why: "short" }] : [];
+  });
+
 // ---- open routes
 app.get("/api/state", async (c) => {
   const [open, me] = await Promise.all([setupOpen(c.env), session(c)]);
-  const base = { version: pkg.version, setupOpen: open, configured: !!(await getSetting(c.env, "setup_used")), codeMissing: !c.env.SETUP_CODE || c.env.SETUP_CODE.length < 12 || !c.env.APP_KEY || c.env.APP_KEY.length < 24, signedIn: !!me };
+  const base = { version: pkg.version, setupOpen: open, configured: !!(await getSetting(c.env, "setup_used")), codeIssues: codeIssues(c.env), signedIn: !!me };
   if (!me) return c.json(base);
   const cfg = await getConfig(c.env);
   return c.json({ ...base, onboarded: !!(await getSetting(c.env, "onboarded")), paired: !!(await getSetting(c.env, "zalo_chat")), config: cfg });

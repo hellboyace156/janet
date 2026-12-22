@@ -15,7 +15,7 @@ import { Me } from "./pages/me.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import "./styles.css";
 
-export interface State { version: string; setupOpen: boolean; configured: boolean; codeMissing: boolean; signedIn: boolean; onboarded?: boolean; paired?: boolean; config?: Config }
+export interface State { version: string; setupOpen: boolean; configured: boolean; codeIssues: { name: string; min: number; why: string }[]; signedIn: boolean; onboarded?: boolean; paired?: boolean; config?: Config }
 
 const setTheme = () => {
   let t: string | null = null;

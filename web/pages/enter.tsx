@@ -27,9 +27,12 @@ export function Setup({ s }: { s: State }) {
       <Button kind="main" onClick={next}>Tiếp tục làm quen</Button>
     </Shell>
   );
-  if (s.codeMissing) return (
-    <Shell title="Thiếu mã bí mật" lead="JANET cần hai giá trị trước khi mở trang cài đặt.">
-      <p>Vào Cloudflare, chọn Worker JANET, mở Settings rồi Variables and Secrets. Thêm <b>SETUP_CODE</b> (từ 12 ký tự) và <b>APP_KEY</b> (từ 24 ký tự ngẫu nhiên), kiểu Secret. Sau đó tải lại trang này.</p>
+  if (s.codeIssues.length) return (
+    <Shell title="Mã bí mật chưa đạt" lead="Sửa trong Cloudflare rồi tải lại trang này.">
+      <ul className="mb-4 space-y-2">
+        {s.codeIssues.map((x) => <li key={x.name} className="rounded-xl bg-warn-tint px-4 py-3 text-warn"><b>{x.name}</b> {x.why === "missing" ? "chưa có" : "đang quá ngắn"}. Cần từ {x.min} ký tự.</li>)}
+      </ul>
+      <p className="text-sm text-muted">Chọn Worker JANET, mở Settings, mục Runtime variables and secrets. Bấm vào tên mã, nhập giá trị mới, giữ kiểu Secret rồi Deploy.</p>
     </Shell>
   );
   if (!s.setupOpen) return (
