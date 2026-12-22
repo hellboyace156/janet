@@ -162,9 +162,9 @@ export async function ai(env: Env, cfg: Config, opts: { kind: string; system: st
   let res = { status: 0, text: "" }, first: typeof res | null = null;
   for (const [n, model] of [...models, ...models].entries()) {
     // Zalo replies must finish within about 30 seconds.
-    if (n && Date.now() - start > (opts.slow ? 45_000 : 16_000)) break;
+    if (n && Date.now() - start > (opts.slow ? 60_000 : 16_000)) break;
     if (n === models.length) await new Promise((r) => setTimeout(r, 1000 + Math.random() * 500));
-    res = await relay.call(`${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, token, body, opts.slow ? 45_000 : 20_000);
+    res = await relay.call(`${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, token, body, opts.slow ? 25_000 : 20_000);
     if (res.status === 200) break;
     first ??= res;
     // A backup model this key cannot use (404) is skipped; a bad key or request stops at once.
