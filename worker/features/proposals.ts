@@ -1,6 +1,6 @@
 import type { Config } from "../../shared/config.ts";
 import { ai, aiReady, all, AppError, asData, getSetting, insert, logEvent, one, run, setSetting, type Env, type Row } from "../lib/core.ts";
-import { addCalendar, bodyText, createDraft, google, header } from "../lib/google.ts";
+import { accountFor, addCalendar, bodyText, createDraft, google, header } from "../lib/google.ts";
 import { clip, json, redact } from "../lib/text.ts";
 import { DAY, local, showTime, toUtc } from "../lib/time.ts";
 import { contextPack, search } from "./brain.ts";
@@ -83,10 +83,10 @@ export async function approve(env: Env, cfg: Config, id: number): Promise<string
       const task = await addTask(env, { title: p.title, due, client_id: p.client_id, big: p.kind === "renewal", source: `proposal:${id}` });
       result = `Đã tạo việc ${task}, ${showTime(due, cfg.tz)}.`;
       const never = (await one(env, "SELECT value FROM facts WHERE key = 'never' AND layer = 'declared'"))?.value ?? "";
-      const acc = p.kind === "renewal" && !never.includes("Tạo lịch") ? await one(env, "SELECT id FROM accounts WHERE enabled = 1 ORDER BY id LIMIT 1") : null;
+      const acc = p.kind === "renewal" && !never.includes("Tạo lịch") ? await accountFor(env, "calendar") : null;
       if (acc)
         try {
-          const ev = await addCalendar(env, acc.id, cfg.tz, p.title, due, true);
+          const ev = await addCalendar(env, acc, cfg.tz, p.title, due, true);
           await run(env, "UPDATE tasks SET calendar_id = ? WHERE id = ?", ev.id ?? null, task);
           result += " Đã thêm vào Google Calendar.";
         } catch { result += " Chưa thêm được vào Google Calendar."; }

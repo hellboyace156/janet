@@ -1,12 +1,13 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { BookOpen, Brain, CalendarCheck, Mail, Settings as Cog, UserRound, UsersRound } from "lucide-react";
+import { Brain, CalendarCheck, Mail, PenLine, Settings as Cog, UsersRound } from "lucide-react";
 import type { Config } from "../shared/config.ts";
 import { api, Fail, Loading, ToastProvider } from "./ui.tsx";
 import { Login, Setup } from "./pages/enter.tsx";
 import { Onboarding } from "./pages/onboarding.tsx";
 import { Today } from "./pages/today.tsx";
+import { WorkPage } from "./pages/work.tsx";
 import { MailPage } from "./pages/mail.tsx";
 import { Playbook } from "./pages/playbook.tsx";
 import { BrainPage } from "./pages/brain.tsx";
@@ -45,12 +46,16 @@ export const Go = ({ to, children, ...p }: { to: string; children: ReactNode; cl
 
 const NAV = [
   { to: "/", label: "Hôm nay", icon: CalendarCheck, page: Today },
-  { to: "/mail", label: "Mail", icon: Mail, page: MailPage },
-  { to: "/brain", label: "Bộ não", icon: Brain, page: BrainPage },
-  { to: "/playbook", label: "Playbook", icon: BookOpen, page: Playbook },
+  { to: "/work", label: "Soạn", icon: PenLine, page: WorkPage },
   { to: "/clients", label: "Khách", icon: UsersRound, page: Clients },
-  { to: "/me", label: "Về bạn", icon: UserRound, page: Me },
+  { to: "/brain", label: "Kiến thức", icon: Brain, page: BrainPage },
+  { to: "/mail", label: "Mail", icon: Mail, page: MailPage },
   { to: "/settings", label: "Cài đặt", icon: Cog, page: SettingsPage },
+];
+/** Set up once and rarely opened, so they live under Cài đặt instead of the main menu. */
+const MORE = [
+  { to: "/playbook", label: "Playbook", page: Playbook },
+  { to: "/me", label: "Về bạn", page: Me },
 ];
 
 function App() {
@@ -62,7 +67,8 @@ function App() {
   if (path === "/setup" || (!s.configured && !s.signedIn)) return <Setup s={s} />;
   if (!s.signedIn) return <Login />;
   if (!s.onboarded || path === "/onboarding") return <Onboarding s={s} />;
-  const cur = NAV.find((n) => n.to === path) ?? NAV[0], Page = cur.page;
+  const more = MORE.find((n) => n.to === path);
+  const cur = more ? NAV[NAV.length - 1] : NAV.find((n) => n.to === path) ?? NAV[0], Page = (more ?? cur).page;
   return (
     <div className="mx-auto max-w-6xl md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-6 md:px-5">
       <nav aria-label="Trang" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:h-screen md:flex-col md:gap-1 md:border-0 md:bg-transparent md:py-6">
@@ -78,7 +84,7 @@ function App() {
         ))}
       </nav>
       <main className="min-w-0 px-4 pb-28 pt-5 md:px-0 md:pb-12 md:pt-7">
-        <h1 className="mb-4 text-2xl font-semibold">{cur.label}</h1>
+        <h1 className="mb-4 text-2xl font-semibold">{(more ?? cur).label}</h1>
         <Page s={s} />
       </main>
     </div>

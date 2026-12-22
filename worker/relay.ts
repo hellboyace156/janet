@@ -6,9 +6,9 @@ import { DurableObject } from "cloudflare:workers";
  * It keeps nothing: the key and the text only pass through.
  */
 export class GeminiRelay extends DurableObject {
-  async call(url: string, key: string, body: string): Promise<{ status: number; text: string }> {
+  async call(url: string, key: string, body: string, timeout = 20000): Promise<{ status: number; text: string }> {
     try {
-      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(20000) });
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(timeout) });
       return { status: res.status, text: await res.text() };
     } catch {
       return { status: 504, text: "" }; // too slow or cut off: the caller tries another model

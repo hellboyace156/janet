@@ -2,7 +2,7 @@
 import { CATEGORIES, type Category, type Config } from "../../shared/config.ts";
 import pkg from "../../version.json";
 import { aiJson, aiReady, all, AppError, asData, flushOutbox, logEvent, notify, one, run, type Env, type Row } from "../lib/core.ts";
-import { calendarEvents } from "../lib/google.ts";
+import { accountFor, calendarEvents } from "../lib/google.ts";
 import { clip, json, redact } from "../lib/text.ts";
 import { DAY, HOUR, local, MIN, showDate, toUtc } from "../lib/time.ts";
 import { discoverStep, findFollowups, scanAccount, scanDue, showMoney } from "./mail.ts";
@@ -36,10 +36,10 @@ export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<
   const today = tasks.filter((t) => t.due && t.due < end).sort((a, b) => a.priority - b.priority || a.due - b.due);
   const loose = tasks.filter((t) => !t.due).sort((a, b) => a.priority - b.priority).slice(0, 3);
   const parts = [`Chào buổi ${l.h < 11 ? "sáng" : l.h < 13 ? "trưa" : l.h < 18 ? "chiều" : "tối"} ${cfg.owner}.`];
-  const acc = await one(env, "SELECT id FROM accounts WHERE enabled = 1 ORDER BY id LIMIT 1");
+  const acc = await accountFor(env, "calendar");
   if (acc)
     try {
-      const ev = (await calendarEvents(env, acc.id, now, end)).filter((e) => e.start?.dateTime);
+      const ev = (await calendarEvents(env, acc, now, end)).filter((e) => e.start?.dateTime);
       const hm = (t: number) => local(t, cfg.tz).hm;
       if (ev.length) parts.push(`Lịch hôm nay:\n${ev.slice(0, 8).map((e) => `${hm(Date.parse(e.start.dateTime))} ${clip(redact(e.summary ?? "Bận"), 80)}`).join("\n")}`);
       const from = Math.max(now, toUtc(l.y, l.m, l.d, 9, 0, cfg.tz)), to = toUtc(l.y, l.m, l.d, 18, 0, cfg.tz);

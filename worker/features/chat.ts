@@ -1,14 +1,20 @@
 import type { Config } from "../../shared/config.ts";
 import { aiJson, aiReady, all, AppError, asData, getSetting, randomCode, run, sha, type Env } from "../lib/core.ts";
 import { clip, key, norm, redact } from "../lib/text.ts";
-import { local, MIN, parseWhen, showDate, showTime } from "../lib/time.ts";
+import { DAY, local, MIN, parseWhen, showDate, showTime, toUtc } from "../lib/time.ts";
 import { answer, contextPack, detectClient, forget, listClients, remember, search } from "./brain.ts";
 import { persona } from "./profile.ts";
 import { approve, dismiss, edit, latestPending } from "./proposals.ts";
 import { decideLearning, morningBrief } from "./rhythm.ts";
+import { accountFor, calendarEvents, driveSearch } from "../lib/google.ts";
+import { makeWork } from "./work.ts";
 import { addTaskFromText, finishTask, moveAllToTomorrow, moveTask, openTasks, taskLine } from "./tasks.ts";
 
-export const HELP = `Các câu dùng ngay, không tốn AI:
+export const HELP = `Làm giúp:
+soạn mail xin lịch họp khách Nova · soạn 3 bài đăng về menu mới
+tìm file báo giá
+
+Các câu dùng ngay, không tốn AI:
 nhắc 3h chiều mai gọi khách · tạo lịch 10h mai họp
 việc · xong 4 · dời 4 9h mai · dời hết · bỏ việc 4
 ghi nhớ: ... · hỏi: ... · quên 12
@@ -46,12 +52,32 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
     const t = await openTasks(env);
     return t.length ? t.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n") : "Không có việc nào đang mở.";
   }
+  if ((arg = after(/^tim\s+(?:giup\s+)?(?:(?:toi|minh|anh|chi|em)\s+)?(?:file|tai lieu)\s*[:\s]\s*/)) !== null && arg) {
+    const acc = await accountFor(env, "drive");
+    if (!acc) return "Chưa đăng nhập Google hoặc chưa cho phép Drive. Vào Cài đặt trên web để đăng nhập.";
+    const files = await driveSearch(env, acc, arg);
+    return files.length ? files.map((f) => `${f.name}\n${f.webViewLink}`).join("\n\n") : `Không thấy file nào khớp "${arg}" trong Drive.`;
+  }
+  if (/^(soan|viet)(\s+giup)?(\s+(toi|minh|anh|chi|em))?\s*[:\s]\s*\S/.test(n)) {
+    const kind = /\b(mail|email)\b/.test(n) ? "mail" : /bao gia/.test(n) ? "quote" : /\b(bai dang|bai social|bai viet|caption)\b/.test(n) ? "social" : /tin nhan/.test(n) ? "message" : "free";
+    const w = await makeWork(env, cfg, { kind, request: text, language: "vi", quick: true });
+    return `${w.output}\n\nSửa tiếp hoặc lưu thành Google Doc: ${opts.origin}/work?id=${w.id}`;
+  }
   // Questions about the schedule are answered from stored tasks, never by the AI.
   if (/^(check|kiem tra|xem|coi)\s+(giup\s+)?(lai\s+)?(lich|viec)\b/.test(n) || /^(lich|mai|ngay mai|tuan nay|sap toi)\b.*\b(co|con)\s+(\S+\s+)?(lich|viec|gi)\b/.test(n) || /^(anh|toi|minh|chi|em)?\s*(co|con)\s+(viec|lich)\s+(gi|nao)\b/.test(n)) {
     const w = parseWhen(text, Date.now(), cfg.tz), t = await openTasks(env);
     const same = w && !w.hasTime ? t.filter((x) => x.due && local(x.due, cfg.tz).date === local(w.at, cfg.tz).date) : t;
     const head = w && !w.hasTime ? showDate(w.at, cfg.tz) + ": " : "";
-    return same.length ? `${head}${same.length} việc.\n${same.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n")}` : `${head}chưa có việc nào trong sổ của ${cfg.me}.`;
+    let events = "";
+    const acc = await accountFor(env, "calendar");
+    if (acc)
+      try {
+        const start = w && !w.hasTime ? local(w.at, cfg.tz) : local(Date.now(), cfg.tz);
+        const from = w && !w.hasTime ? toUtc(start.y, start.m, start.d, 0, 0, cfg.tz) : Date.now();
+        const list = await calendarEvents(env, acc, from, from + (w && !w.hasTime ? DAY : 7 * DAY));
+        if (list.length) events = `\nTrên Google Calendar:\n${list.slice(0, 10).map((e) => `${e.start?.dateTime ? showTime(Date.parse(e.start.dateTime), cfg.tz) : e.start?.date} ${clip(redact(e.summary ?? "Bận"), 80)}`).join("\n")}`;
+      } catch { events = "\nChưa đọc được Google Calendar."; }
+    return (same.length ? `${head}${same.length} việc.\n${same.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n")}` : `${head}chưa có việc nào trong sổ của ${cfg.me}.`) + events;
   }
   if (/^doi (het|tat ca)$/.test(n)) {
     const c = await moveAllToTomorrow(env, cfg);

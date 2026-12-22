@@ -9,6 +9,8 @@ export interface Env {
   GEMINI_RELAY: DurableObjectNamespace<GeminiRelay>;
   SETUP_CODE?: string;
   APP_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   UPDATE_REPO?: string;
   // Only set in tests, to point at local stand-ins.
   ZALO_API?: string;
@@ -142,7 +144,7 @@ const BACKUP_MODELS = ["gemini-3.1-flash-lite", "gemini-3.6-flash"];
 const TRANSIENT = new Set([408, 429, 500, 502, 503, 504]);
 export const aiReady = async (env: Env) => !!(await one(env, "SELECT 1 FROM secrets WHERE key = 'gemini'"));
 
-export async function ai(env: Env, cfg: Config, opts: { kind: string; system: string; prompt: string; smart?: boolean; json?: boolean; max?: number }): Promise<string> {
+export async function ai(env: Env, cfg: Config, opts: { kind: string; system: string; prompt: string; smart?: boolean; json?: boolean; max?: number; slow?: boolean }): Promise<string> {
   const token = await getSecret(env, "gemini");
   if (!token) throw new AppError("Chưa có khoá Gemini.");
   const day = local(Date.now(), cfg.tz).date;
@@ -160,9 +162,9 @@ export async function ai(env: Env, cfg: Config, opts: { kind: string; system: st
   let res = { status: 0, text: "" }, first: typeof res | null = null;
   for (const [n, model] of [...models, ...models].entries()) {
     // Zalo replies must finish within about 30 seconds.
-    if (n && Date.now() - start > 16_000) break;
+    if (n && Date.now() - start > (opts.slow ? 45_000 : 16_000)) break;
     if (n === models.length) await new Promise((r) => setTimeout(r, 1000 + Math.random() * 500));
-    res = await relay.call(`${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, token, body);
+    res = await relay.call(`${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, token, body, opts.slow ? 45_000 : 20_000);
     if (res.status === 200) break;
     first ??= res;
     // A backup model this key cannot use (404) is skipped; a bad key or request stops at once.

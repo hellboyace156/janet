@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { CATEGORIES, type Config } from "../shared/config.ts";
 import pkg from "../version.json";
 import { ai, all, AppError, getConfig, getSecret, getSetting, insert, logEvent, one, patchConfig, randomCode, run, sameText, sendZalo, setSecret, setSetting, sha, zalo, type Env, type Row } from "./lib/core.ts";
-import { authUrl, connect } from "./lib/google.ts";
+import { accountFor, authUrl, calendarEvents, connect, driveSearch, googleAccounts, googleClient, saveClientFile } from "./lib/google.ts";
 import { clip, json, key, redact } from "./lib/text.ts";
 import { DAY, HOUR, local, MIN, validTz } from "./lib/time.ts";
 import { forget, linkNodes, listClients, saveNode, search } from "./features/brain.ts";
@@ -12,7 +12,8 @@ import { recategorize, removeAccount, startDiscovery } from "./features/mail.ts"
 import { importProfile, resetProfile, saveAnswers } from "./features/profile.ts";
 import { approve, dismiss, edit } from "./features/proposals.ts";
 import { decideLearning, tick } from "./features/rhythm.ts";
-import { addTaskFromText, finishTask, moveTask, openTasks } from "./features/tasks.ts";
+import { addTask, addTaskFromText, endOfDay, finishTask, moveTask, openTasks, toCalendar } from "./features/tasks.ts";
+import { clientHub, getWork, listWorks, makeWork, planSteps, refineWork, workToDoc, workToDraft } from "./features/work.ts";
 
 type C = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
@@ -189,7 +190,73 @@ app.post("/api/chat", async (c) => {
   return c.json({ reply: await converse(c.env, await getConfig(c.env), text, { origin: origin(c), zalo: false }) });
 });
 
-app.post("/api/tasks", async (c) => c.json({ message: await addTaskFromText(c.env, await getConfig(c.env), String((await body(c)).text ?? "")) }));
+app.post("/api/tasks", async (c) => {
+  const b = await body(c);
+  return c.json({ message: await addTaskFromText(c.env, await getConfig(c.env), String(b.text ?? ""), b.calendar === true) });
+});
+// Steps the owner ticked after "chia việc". Capped so one request stays inside the free plan.
+app.post("/api/tasks-bulk", async (c) => {
+  const b = await body(c), cfg = await getConfig(c.env), now = Date.now();
+  const client = b.client_id ? (await one(c.env, "SELECT id FROM clients WHERE id = ?", Number(b.client_id)))?.id ?? null : null;
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 8);
+  if (!items.length) throw new AppError("Chọn ít nhất một việc.");
+  let n = 0, cal = 0;
+  for (const i of items) {
+    const due = Number.isFinite(i?.due) && i.due > now ? Number(i.due) : null, title = String(i?.title ?? "").trim();
+    if (!title) continue;
+    const task = await addTask(c.env, { title, due, client_id: client, source: "plan" });
+    n++;
+    if (due && b.calendar === true && (await toCalendar(c.env, cfg, task, title, due, false)).includes("Đã thêm")) cal++;
+  }
+  return c.json({ message: `Đã thêm ${n} việc${cal ? `, ${cal} việc vào Google Calendar` : ""}.` });
+});
+
+// ---- work: JANET writes, the owner reviews
+const optional = (v: unknown) => (v ? Number(v) || null : null);
+app.get("/api/works", async (c) => c.json(await listWorks(c.env, optional(c.req.query("client")))));
+app.get("/api/works/:id", async (c) => c.json(await getWork(c.env, id(c))));
+app.post("/api/works", async (c) => {
+  const b = await body(c);
+  return c.json(await makeWork(c.env, await getConfig(c.env), { kind: String(b.kind ?? ""), request: String(b.request ?? ""), client_id: optional(b.client_id), language: String(b.language ?? "") }));
+});
+app.post("/api/plan", async (c) => {
+  const b = await body(c);
+  return c.json(await planSteps(c.env, await getConfig(c.env), { request: String(b.request ?? ""), client_id: optional(b.client_id) }));
+});
+app.post("/api/works/:id", async (c) => {
+  const b = await body(c), n = id(c);
+  if (b.action === "refine") return c.json(await refineWork(c.env, await getConfig(c.env), n, String(b.instruction ?? "")));
+  if (b.action === "save") {
+    await getWork(c.env, n);
+    await run(c.env, "UPDATE works SET output = ?, updated = ? WHERE id = ?", clip(String(b.output ?? ""), 30000), Date.now(), n);
+    return c.json({ message: "Đã lưu." });
+  }
+  if (b.action === "doc") return c.json({ url: await workToDoc(c.env, n), message: "Đã tạo Google Doc." });
+  if (b.action === "draft") return c.json({ message: await workToDraft(c.env, n, String(b.to ?? "")) });
+  throw new AppError("Thao tác không hợp lệ.");
+});
+app.delete("/api/works/:id", async (c) => {
+  await run(c.env, "DELETE FROM works WHERE id = ?", id(c));
+  return c.json({ ok: true });
+});
+app.get("/api/clients/:id/hub", async (c) => c.json(await clientHub(c.env, id(c))));
+app.get("/api/drive", async (c) => {
+  const acc = await accountFor(c.env, "drive");
+  if (!acc) throw new AppError("Đăng nhập Google và cho phép Drive trong Cài đặt trước.");
+  return c.json(await driveSearch(c.env, acc, c.req.query("q") ?? ""));
+});
+app.get("/api/agenda", async (c) => {
+  const acc = await accountFor(c.env, "calendar");
+  if (!acc) return c.json({ connected: false, events: [] });
+  const cfg = await getConfig(c.env);
+  try {
+    const events = await calendarEvents(c.env, acc, Date.now(), endOfDay(cfg.tz) + DAY);
+    return c.json({ connected: true, events: events.map((e) => ({ title: e.summary ?? "Bận", start: e.start?.dateTime ?? e.start?.date, allDay: !e.start?.dateTime, link: e.htmlLink ?? "" })) });
+  } catch (e) {
+    return c.json({ connected: true, events: [], error: (e as Error).message });
+  }
+});
+app.get("/api/google", async (c) => c.json({ ready: !!(await googleClient(c.env).catch(() => null)), redirect: `${origin(c)}/oauth/google`, accounts: await googleAccounts(c.env) }));
 app.post("/api/tasks/:id", async (c) => {
   const b = await body(c);
   if (b.action === "done" || b.action === "dropped") await finishTask(c.env, id(c), b.action);
@@ -262,7 +329,6 @@ app.get("/api/mail", async (c) => {
     accounts: await all(c.env, "SELECT id, email, enabled, last_scan, error, scan_state FROM accounts ORDER BY id"),
     mails: await all(c.env, `SELECT m.*, c.name client, a.email account FROM mails m JOIN accounts a ON a.id = m.account_id LEFT JOIN clients c ON c.id = m.client_id ${ok ? "WHERE m.category = ?" : ""} ORDER BY m.date DESC LIMIT 100`, ...(ok ? [cat] : [])),
     rules: await all(c.env, "SELECT * FROM rules ORDER BY hits DESC LIMIT 100"),
-    google: !!(await getSetting(c.env, "google_client_id")),
   });
 });
 app.post("/api/mail/:id/category", async (c) => {
@@ -280,7 +346,7 @@ app.get("/api/google/start", async (c) => {
   return c.json({ url });
 });
 app.get("/oauth/google", async (c) => {
-  const back = (q: string) => c.redirect(`/mail?${q}`);
+  const back = (q: string) => c.redirect(`/settings?${q}`);
   if (!(await session(c))) return c.redirect("/login");
   const used = await run(c.env, "DELETE FROM oauth_states WHERE state = ? AND expires > ?", c.req.query("state") ?? "", Date.now());
   if (!used.meta.changes || !c.req.query("code")) return back("error=" + encodeURIComponent("Kết nối bị huỷ hoặc hết hạn."));
@@ -406,6 +472,10 @@ app.post("/api/config", async (c) => {
 });
 app.post("/api/keys", async (c) => {
   const b = await body(c);
+  if (b.google_json) {
+    await saveClientFile(c.env, origin(c), String(b.google_json).slice(0, 8000));
+    return c.json({ ok: true });
+  }
   if (b.gemini) {
     const old = await getSecret(c.env, "gemini").catch(() => null);
     await setSecret(c.env, "gemini", String(b.gemini).trim());
@@ -419,12 +489,6 @@ app.post("/api/keys", async (c) => {
     return c.json({ ok: true });
   }
   if (b.zalo) return c.json(await useZalo(c.env, String(b.zalo).trim(), origin(c)));
-  if (b.google_id && b.google_secret) {
-    if (!/\.apps\.googleusercontent\.com$/.test(String(b.google_id).trim())) throw new AppError("Client ID phải kết thúc bằng .apps.googleusercontent.com");
-    await setSetting(c.env, "google_client_id", String(b.google_id).trim());
-    await setSecret(c.env, "google_client_secret", String(b.google_secret).trim());
-    return c.json({ ok: true });
-  }
   throw new AppError("Chưa nhập khoá nào.");
 });
 app.get("/api/system", async (c) => {
@@ -440,7 +504,7 @@ app.get("/api/system", async (c) => {
     pairCode: pair?.code ?? null, sessions: (await one(c.env, "SELECT COUNT(*) n FROM sessions WHERE expires > ?", Date.now()))!.n, updateRepo: c.env.UPDATE_REPO || null,
   });
 });
-const TABLES = ["facts", "clients", "nodes", "links", "events", "tasks", "mails", "rules", "renewals", "playbook", "proposals", "learnings", "usage", "chat"];
+const TABLES = ["facts", "clients", "nodes", "links", "events", "tasks", "mails", "rules", "renewals", "playbook", "proposals", "learnings", "usage", "chat", "works"];
 app.get("/api/export", async (c) => {
   const out: Row = { app: "janet", version: pkg.version, exported: new Date().toISOString(), config: await getConfig(c.env) };
   // Keys, sessions and mail connections are left out on purpose.
@@ -451,8 +515,8 @@ app.post("/api/erase", async (c) => {
   if ((await body(c)).confirm !== "XOA HET") throw new AppError("Gõ đúng XOA HET để xác nhận.");
   const keep = "('setup_used','hook_hash','zalo_chat','google_client_id')";
   await c.env.DB.batch([
-    ...["links", "nodes_fts", "nodes", "proposals", "mails", "renewals", "tasks", "facts", "events", "rules", "discover", "playbook", "learnings", "usage", "outbox", "chat", "jobs", "clients"].map((t) => c.env.DB.prepare(`DELETE FROM ${t}`)),
-    c.env.DB.prepare(`DELETE FROM settings WHERE key NOT IN ${keep}`),
+    ...["works", "links", "nodes_fts", "nodes", "proposals", "mails", "renewals", "tasks", "facts", "events", "rules", "discover", "playbook", "learnings", "usage", "outbox", "chat", "jobs", "clients"].map((t) => c.env.DB.prepare(`DELETE FROM ${t}`)),
+    c.env.DB.prepare(`DELETE FROM settings WHERE key NOT IN ${keep} AND key NOT LIKE 'google_scopes:%'`),
   ]);
   return c.json({ ok: true });
 });

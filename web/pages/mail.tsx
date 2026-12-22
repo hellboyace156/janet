@@ -1,28 +1,20 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CATEGORIES } from "../../shared/config.ts";
 import { Go, type State } from "../main.tsx";
-import { api, Button, day, Empty, Fail, Loading, money, Panel, Select, Tag, useAct, useToast, when } from "../ui.tsx";
+import { api, Button, day, Empty, Fail, Loading, money, Panel, Select, Tag, useAct, when } from "../ui.tsx";
 
 export function MailPage({ s }: { s: State }) {
-  const [cat, setCat] = useState(""), act = useAct(), toast = useToast();
+  const [cat, setCat] = useState(""), act = useAct();
   const q = useQuery({ queryKey: ["mail", cat], queryFn: () => api(`/mail${cat ? `?category=${cat}` : ""}`), placeholderData: (p: any) => p });
   const ren = useQuery({ queryKey: ["renewals"], queryFn: () => api("/renewals") });
-  useEffect(() => {
-    const p = new URLSearchParams(location.search);
-    if (p.get("error")) toast(p.get("error")!, true);
-    if (p.get("connected")) toast("Đã nối mail. JANET đọc mail mới từ bây giờ.");
-    if (location.search) history.replaceState(null, "", "/mail");
-  }, [toast]);
   if (q.error) return <Fail error={q.error} />;
   if (!q.data) return <Loading />;
   const d = q.data;
-  const connect = () => api("/google/start").then((r) => { location.href = r.url; }, (e) => toast(e.message, true));
   return (
     <div className="space-y-5">
-      <Panel title="Tài khoản mail" note="JANET đọc, gắn nhãn và tạo bản nháp. Trong mã không có lệnh gửi hay xoá mail." action={d.google ? <Button small kind="main" onClick={connect}>Nối tài khoản</Button> : undefined}>
-        {!d.google && <Empty>Cần Client ID của Google trước. <Go to="/settings" className="font-semibold text-accent underline">Nhập trong Cài đặt</Go></Empty>}
-        {d.google && !d.accounts.length && <Empty>Chưa nối tài khoản nào. Nên bắt đầu bằng mail cá nhân; mail công ty thì hỏi chính sách công ty trước.</Empty>}
+      <Panel title="Tài khoản mail" note="JANET đọc, gắn nhãn và tạo bản nháp. Trong mã không có lệnh gửi hay xoá mail." action={<Go to="/settings" className="text-sm font-semibold text-accent underline">Đăng nhập Google</Go>}>
+        {!d.accounts.length && <Empty>Chưa nối tài khoản nào. Nên bắt đầu bằng mail cá nhân; mail công ty thì hỏi chính sách công ty trước.</Empty>}
         <ul className="divide-y divide-line">
           {d.accounts.map((a: any) => {
             const scan = a.scan_state && JSON.parse(a.scan_state);

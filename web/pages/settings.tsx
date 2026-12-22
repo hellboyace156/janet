@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { strToU8, zipSync } from "fflate";
 import type { Config } from "../../shared/config.ts";
-import type { State } from "../main.tsx";
+import { GooglePanel } from "../google.tsx";
+import { Go, type State } from "../main.tsx";
 import { api, Button, Empty, Fail, Field, Input, Loading, Panel, Select, Switch, useAct, useToast, when } from "../ui.tsx";
 
 const save = (name: string, data: BlobPart, type: string) => {
@@ -44,6 +45,12 @@ function KeyForm({ title, note, ready, fields }: { title: string; note: ReactNod
 export function SettingsPage({ s }: { s: State }) {
   const q = useQuery({ queryKey: ["system"], queryFn: () => api("/system") }), act = useAct(), toast = useToast(), c = s.config!, [wipe, setWipe] = useState("");
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem("theme") ?? "system"; } catch { return "system"; } });
+  useEffect(() => {
+    const p = new URLSearchParams(location.search);
+    if (p.get("error")) toast(p.get("error")!, true);
+    if (p.get("connected")) toast("Đã đăng nhập Google.");
+    if (location.search) history.replaceState(null, "", "/settings");
+  }, [toast]);
   if (q.error) return <Fail error={q.error} />;
   if (!q.data) return <Loading />;
   const d = q.data, has = (k: string) => d.keys.some((x: any) => x.key === k);
@@ -57,11 +64,17 @@ export function SettingsPage({ s }: { s: State }) {
   const out = (kind: "json" | "md") => api("/export").then((x) => (kind === "json" ? save(`janet-${stamp()}.json`, JSON.stringify(x, null, 1), "application/json") : save(`janet-bo-nao-${stamp()}.zip`, markdown(x) as BlobPart, "application/zip")), (e) => toast(e.message, true));
   return (
     <div className="space-y-5">
-      <Panel title="Kết nối" note="Khoá được mã hoá trước khi lưu và không bao giờ hiện lại.">
+      <GooglePanel />
+      <Panel title="Thêm">
+        <div className="flex flex-wrap gap-4 text-sm font-semibold text-accent">
+          <Go to="/me" className="underline underline-offset-2">Về bạn: cách JANET xưng hô và làm việc</Go>
+          <Go to="/playbook" className="underline underline-offset-2">Playbook: cách xử lý từng loại việc</Go>
+        </div>
+      </Panel>
+      <Panel title="Kết nối khác" note="Khoá được mã hoá trước khi lưu và không bao giờ hiện lại.">
         {d.pairCode && !s.paired && <p className="mb-4 rounded-xl bg-tint p-4">Gửi mã <b className="select-all text-lg tracking-widest">{d.pairCode}</b> cho bot của bạn trên Zalo để ghép.</p>}
         <KeyForm title="Zalo" note={s.paired ? "Đã ghép. Thay token sẽ cần ghép lại." : "Dán token bot, JANET tự cài webhook rồi đưa mã ghép."} ready={has("zalo")} fields={[{ k: "zalo", label: "Token bot" }]} />
         <KeyForm title="Gemini" note="Chỉ cần cho trò chuyện tự do, soạn nháp và đọc hồ sơ. Nhắc việc, phân loại và tìm kiếm vẫn chạy khi không có khoá." ready={has("gemini")} fields={[{ k: "gemini", label: "Khoá API" }]} />
-        <KeyForm title="Google (Gmail, Lịch)" note={<>Trong Google Cloud, tạo OAuth Client loại Web application với địa chỉ chuyển hướng <code className="break-all rounded bg-sunk px-1">{location.origin}/oauth/google</code>. Bật Gmail API và Google Calendar API.</>} ready={has("google_client_secret")} fields={[{ k: "google_id", label: "Client ID" }, { k: "google_secret", label: "Client Secret" }]} />
       </Panel>
       <Panel title="Quyền riêng tư">
         <Switch on={c.aiMail} set={(v) => (!v || confirm("Khi bật, JANET gửi tiêu đề và một phần nội dung mail sang Gemini để phân loại và soạn nháp. Số thẻ, mã OTP và mật khẩu được xoá trước.\n\nỞ gói Gemini miễn phí, Google được dùng nội dung này để cải thiện sản phẩm. Cân nhắc nếu mail có thông tin của khách.\n\nBật?")) && put({ aiMail: v })} label="Cho AI đọc trích đoạn mail" note="Đang tắt thì mail chỉ được phân loại bằng luật, bản nháp dùng mẫu có sẵn. Gemini gói miễn phí dùng nội dung gửi lên để cải thiện sản phẩm của Google." />

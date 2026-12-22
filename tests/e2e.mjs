@@ -5,7 +5,7 @@ import { rmSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const PORT = 8799, MOCK = 8798, BASE = `http://localhost:${PORT}`, KEEP = process.argv.includes("--keep");
-const sent = [], aiCalls = [], drafts = [], gmailWrites = [];
+const sent = [], aiCalls = [], drafts = [], gmailWrites = [], docs = [], driveQueries = [];
 let busy = () => 0, tried = [], hook = null, historyId = 100, inbox = [], pageMails = [], calendar = [];
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const mk = (id, from, subject, snippet, extra = {}) => ({
@@ -37,10 +37,10 @@ const mock = createServer((req, res) => {
         : text.includes("<lan_sua>") ? JSON.stringify([{ rule: "Luôn hỏi hạn chót trước khi báo giá.", from: (text.match(/^\d+(?=:)/gm) ?? []).slice(0, 2) }, { rule: "Quy tắc bịa", from: ["999", "998"] }])
         : text.includes('"c":"loại"') ? JSON.stringify([{ i: 0, c: "newsletter" }])
         : text.includes("<nhom>") ? "[]" : text.includes("Viết nội dung mail") ? "Chào chị Hoa, em gửi báo giá [cần điền: đơn giá]."
-        : text.includes("Câu hỏi:") ? "Giá thuê là 20 triệu [#1]." : text.includes("vừa nhắn") ? JSON.stringify({ reply: "Dạ vâng.", do: "none" }) : "ok";
+        : text.includes("Yêu cầu của chủ nhân:") ? "Subject: Lịch sửa website\n\nDear client, [cần điền: ngày]." : text.includes("Yêu cầu sửa:") ? "Bản đã sửa" : text.includes("Mục tiêu: ra mắt") ? JSON.stringify([{ title: "Chốt menu", when: "2099-01-05 09:00" }, { title: "Chụp ảnh", when: "sai giờ" }]) : text.includes("Câu hỏi:") ? "Giá thuê là 20 triệu [#1]." : text.includes("vừa nhắn") ? JSON.stringify({ reply: "Dạ vâng.", do: "none" }) : "ok";
       return ok({ candidates: [{ content: { parts: [{ text: reply }] } }], usageMetadata: { totalTokenCount: 50 } });
     }
-    if (p === "/token") return ok({ access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.modify" });
+    if (p === "/token") return ok({ access_token: "at", refresh_token: "rt", expires_in: 3600, scope: ["gmail.modify", "calendar.events", "drive.readonly", "drive.file"].map((x) => "https://www.googleapis.com/auth/" + x).join(" ") });
     if (p.endsWith("/profile")) return ok({ emailAddress: "me@gmail.com", historyId: String(historyId) });
     if (req.method === "POST" && p.startsWith("/gmail")) gmailWrites.push(p);
     if (p.endsWith("/history")) {
@@ -55,6 +55,8 @@ const mock = createServer((req, res) => {
       const at = +(url.searchParams.get("pageToken") ?? 0), n = 30;
       return ok({ messages: pageMails.slice(at, at + n).map((m) => ({ id: m.id })), ...(at + n < pageMails.length ? { nextPageToken: String(at + n) } : {}) });
     }
+    if (p === "/upload/drive/v3/files") { docs.push(raw); return ok({ id: "doc1", webViewLink: "https://docs.google.com/document/d/doc1/edit" }); }
+    if (p === "/drive/v3/files") { driveQueries.push(url.searchParams.get("q")); return ok({ files: [{ id: "f1", name: "Bao gia 2026", webViewLink: "https://drive.google.com/f1" }] }); }
     let m;
     if ((m = /\/threads\/(\w+)/.exec(p))) return ok({ id: m[1], messages: m[1] === "ts1" ? [mails.get("s1")] : [mails.get(m[1].slice(1))] });
     if ((m = /\/messages\/(\w+)/.exec(p))) return mails.has(m[1]) ? ok(mails.get(m[1])) : ok({ error: { message: "Not Found" } }, 404);
@@ -206,11 +208,57 @@ await check("brain: same note skipped, changed note closes the old one, forget r
   await post("/api/config", { aiDailyCalls: 200 });
 });
 await check("Google: state is checked, account connects", async () => {
-  await post("/api/keys", { google_id: "1.apps.googleusercontent.com", google_secret: "gsecret" });
+  const file = (web) => ({ google_json: JSON.stringify({ web: { client_id: "1.apps.googleusercontent.com", client_secret: "gsecret", ...web } }) });
+  assert.match((await call("/api/keys", { google_json: "abc" })).v.error, /JSON/);
+  assert.match((await call("/api/keys", { google_json: '{"installed":{}}' })).v.error, /Web application/);
+  assert.match((await call("/api/keys", file({ redirect_uris: ["https://khac/oauth/google"] }))).v.error, /chuyển hướng/);
+  assert.equal((await get("/api/google")).ready, false);
+  await post("/api/keys", file({ redirect_uris: [BASE + "/oauth/google"] }));
+  assert.equal((await get("/api/google")).ready, true);
+  assert.ok(!JSON.stringify([await sql("SELECT * FROM secrets"), await sql("SELECT * FROM settings")]).includes("gsecret"));
   const { url } = await get("/api/google/start"), state = new URL(url).searchParams.get("state");
   assert.match((await call("/oauth/google?code=x&state=forged")).loc, /error/);
   assert.match((await call(`/oauth/google?code=x&state=${state}`)).loc, /connected/);
   assert.match((await call(`/oauth/google?code=x&state=${state}`)).loc, /error/);
+  assert.match(url, /drive\.readonly/);
+  const [a] = (await get("/api/google")).accounts;
+  assert.deepEqual([a.email, a.gmail, a.calendar, a.drive], ["me@gmail.com", true, true, true]);
+});
+await check("work: writes with the client's context, refines, saves to Doc and Gmail draft", async () => {
+  const w = await post("/api/works", { kind: "mail", request: "gửi Quán Sen lịch sửa website", language: "en" });
+  assert.equal(w.client, "Quán Sen");
+  assert.match(aiCalls.at(-1).text, /Giọng điệu: Trang trọng/);
+  assert.ok(!aiCalls.at(-1).text.includes("35 triệu"), "another client's notes must not be used");
+  assert.match((await post(`/api/works/${w.id}`, { action: "doc" })).url, /doc1/);
+  assert.match(docs.at(-1), /vnd\.google-apps\.document/);
+  const n = drafts.length;
+  assert.equal((await call(`/api/works/${w.id}`, { action: "draft", to: "a@b.vn\r\nBcc: x@y.z" })).status, 400);
+  await post(`/api/works/${w.id}`, { action: "draft", to: "" });
+  assert.equal(drafts.length, n + 1);
+  assert.ok(!/^To:/m.test(drafts.at(-1).raw) && drafts.at(-1).raw.includes("Subject:"));
+  assert.equal((await post(`/api/works/${w.id}`, { action: "refine", instruction: "ngắn hơn" })).output, "Bản đã sửa");
+  assert.equal((await get("/api/works")).length, 1);
+  drafts.length = 0;
+});
+await check("work: a goal becomes steps only after the owner picks them, then goes to the calendar", async () => {
+  const before = (await get("/api/today")).tasks.length;
+  const plan = await post("/api/plan", { request: "ra mắt menu mới" });
+  assert.deepEqual(plan.steps.map((s) => [s.title, !!s.due]), [["Chốt menu", true], ["Chụp ảnh", false]]);
+  assert.equal((await get("/api/today")).tasks.length, before);
+  const n = calendar.length;
+  assert.match((await post("/api/tasks-bulk", { items: plan.steps, calendar: true })).message, /Đã thêm 2 việc, 1 việc vào Google Calendar/);
+  assert.equal(calendar.length, n + 1);
+  for (const t of (await get("/api/today")).tasks) await post(`/api/tasks/${t.id}`, { action: "dropped" });
+  calendar.length = 0;
+});
+await check("work from Zalo, Drive search, client workspace and agenda", async () => {
+  assert.match(await say("soạn mail xin lịch họp Quán Sen"), /\/work\?id=\d+/);
+  assert.match(await say("tìm file báo giá ' or 1"), /drive\.google\.com\/f1/);
+  assert.ok(!driveQueries.at(-1).includes("' or 1'"));
+  const hub = await get("/api/clients/1/hub");
+  assert.equal(hub.client.name, "Quán Sen");
+  assert.ok(hub.works.length >= 2);
+  assert.equal((await get("/api/agenda")).connected, true);
 });
 await check("mail: sorted by rules, secrets removed, nothing sent, orders in mails ignored", async () => {
   deliver(
