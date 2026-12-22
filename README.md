@@ -21,11 +21,11 @@ Cần: tài khoản GitHub và Cloudflare. Zalo, Gemini và Google thêm lúc n�
 
 Đăng nhập lần sau: nhắn `đăng nhập` cho JANET trên Zalo và mở link nhận được. Mất Zalo: đổi `SETUP_CODE` trong Cloudflare, trang `/setup` mở lại một lần, dữ liệu vẫn còn.
 
-### Đăng nhập với Google (Gmail, Lịch, Drive)
+### Nối Google qua Apps Script (Lịch, Drive, Doc, nháp Gmail)
 
-Làm một lần cho mỗi bản cài, ngay trong **Cài đặt** của JANET: trang đó có sẵn các link tạo project, bật API, khai báo màn hình đồng ý (External, bấm **Publish app**) và tạo OAuth Client loại Web application. Tải file JSON của client rồi thả vào ô trong Cài đặt. Sau đó chỉ còn nút **Đăng nhập với Google**.
+**Cài đặt > Tài khoản Google**: chép mã script, dán vào [script.new](https://script.new), Deploy dạng **Web app** (Execute as: Me, Who has access: Anyone), rồi dán link `/exec` vào JANET. Không cần Google Cloud. Mã ở [apps-script/janet-bridge.gs](apps-script/janet-bridge.gs); nó không chứa khoá, chỉ nhận lệnh từ JANET đã ghép đầu tiên. Mỗi tài khoản Google một script.
 
-Google sẽ báo app chưa xác minh vì đây là app riêng của bạn (giới hạn 100 người dùng). Để ở chế độ **Testing** thì đăng nhập hết hạn sau 7 ngày. Mail và Drive của công ty có thể bị quản trị viên chặn.
+Đăng nhập bằng Google Cloud OAuth (mục Nâng cao) chỉ cần khi bật quét mail (tắt mặc định).
 
 ## Làm việc với JANET
 
@@ -60,7 +60,7 @@ Các lệnh này là mã thuần, không gọi AI. Câu nào không khớp mới
 cp .dev.vars.example .dev.vars   # điền hai giá trị
 npm install
 npm run dev
-npm test                          # 7 nhóm kiểm thử đơn vị, 26 bước chạy thật với Zalo/Google/Gemini giả lập
+npm test                          # 7 nhóm kiểm thử đơn vị, 30 bước chạy thật với Zalo/Google/Gemini giả lập
 ```
 
 Ra bản mới: tăng số trong `version.json` và `package.json`, thêm migration mới nếu đổi bảng, không sửa migration cũ. Đặt `UPDATE_REPO` trong `wrangler.jsonc` thành `owner/repo` của repo mẫu để các bản đã cài nhận thông báo, và chạy `Update JANET` trong tab Actions để cập nhật.
