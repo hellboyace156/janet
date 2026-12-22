@@ -55,7 +55,7 @@ Các lệnh này là mã thuần, không gọi AI. Câu nào không khớp mới
 cp .dev.vars.example .dev.vars   # điền hai giá trị
 npm install
 npm run dev
-npm test                          # 7 nhóm kiểm thử đơn vị, 22 bước chạy thật với Zalo/Google/Gemini giả lập
+npm test                          # 7 nhóm kiểm thử đơn vị, 23 bước chạy thật với Zalo/Google/Gemini giả lập
 ```
 
 Ra bản mới: tăng số trong `version.json` và `package.json`, thêm migration mới nếu đổi bảng, không sửa migration cũ. Đặt `UPDATE_REPO` trong `wrangler.jsonc` thành `owner/repo` của repo mẫu để các bản đã cài nhận thông báo, và chạy `Update JANET` trong tab Actions để cập nhật.

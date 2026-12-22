@@ -1,1 +1,1 @@
-{ "version": "1.0.3", "notes": "Hiểu thêm câu hỏi bản tin; gọi Gemini được từ Việt Nam; trang cài đặt chỉ rõ mã nào sai." }
+{ "version": "1.0.4", "notes": "Tự đổi model khi Gemini quá tải; hiểu thêm câu hỏi bản tin; gọi Gemini được từ Việt Nam; trang cài đặt chỉ rõ mã nào sai." }

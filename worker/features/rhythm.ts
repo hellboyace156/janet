@@ -35,7 +35,7 @@ export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<
   const now = Date.now(), l = local(now, cfg.tz), end = endOfDay(cfg.tz), tasks = await openTasks(env);
   const today = tasks.filter((t) => t.due && t.due < end).sort((a, b) => a.priority - b.priority || a.due - b.due);
   const loose = tasks.filter((t) => !t.due).sort((a, b) => a.priority - b.priority).slice(0, 3);
-  const parts = [`Chào buổi sáng ${cfg.owner}.`];
+  const parts = [`Chào buổi ${l.h < 11 ? "sáng" : l.h < 13 ? "trưa" : l.h < 18 ? "chiều" : "tối"} ${cfg.owner}.`];
   const acc = await one(env, "SELECT id FROM accounts WHERE enabled = 1 ORDER BY id LIMIT 1");
   if (acc)
     try {

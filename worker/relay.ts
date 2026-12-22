@@ -7,7 +7,11 @@ import { DurableObject } from "cloudflare:workers";
  */
 export class GeminiRelay extends DurableObject {
   async call(url: string, key: string, body: string): Promise<{ status: number; text: string }> {
-    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(45000) });
-    return { status: res.status, text: await res.text() };
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(20000) });
+      return { status: res.status, text: await res.text() };
+    } catch {
+      return { status: 504, text: "" }; // too slow or cut off: the caller tries another model
+    }
   }
 }

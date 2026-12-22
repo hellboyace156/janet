@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const PORT = 8799, MOCK = 8798, BASE = `http://localhost:${PORT}`, KEEP = process.argv.includes("--keep");
 const sent = [], aiCalls = [], drafts = [], gmailWrites = [];
-let hook = null, historyId = 100, inbox = [], pageMails = [], calendar = [];
+let busy = () => 0, tried = [], hook = null, historyId = 100, inbox = [], pageMails = [], calendar = [];
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const mk = (id, from, subject, snippet, extra = {}) => ({
   id, threadId: "t" + id, internalDate: String(Date.now()), snippet, labelIds: extra.labels ?? ["INBOX"],
@@ -29,6 +29,8 @@ const mock = createServer((req, res) => {
     }
     if (p.includes(":generateContent")) {
       if (req.headers["x-goog-api-key"] !== "gem-key") return ok({ error: { message: "API key not valid" } }, 400);
+      tried.push(/models\/([^:]+)/.exec(p)[1]);
+      if (busy(tried.at(-1))) return ok({ error: { message: "high demand" } }, busy(tried.at(-1)));
       const text = body.contents[0].parts[0].text;
       aiCalls.push({ text, system: body.systemInstruction.parts[0].text });
       const reply = text.includes("<ho_so>") ? JSON.stringify({ name: "chị Lan", length: "medium", jobs: ["Lọc mail", "bịa"], goals: "Mở quán thứ hai", autonomy: "9" })
@@ -299,15 +301,28 @@ await check("weekly learning: needs real evidence, accepted once, refused never 
 });
 await check("briefs, clean-up and free chat run", async () => {
   await job("morning");
-  assert.match(sent.at(-1).text, /Chào buổi sáng anh Nam/);
+  assert.match(sent.at(-1).text, /Chào buổi \S+ anh Nam/);
   await job("evening");
   await job("clean");
-  assert.match(await say("Bản tin hôm nay"), /Chào buổi sáng/);
-  assert.match(await say("hôm nay có việc gì không?"), /Chào buổi sáng/);
+  assert.match(await say("Bản tin hôm nay"), /Chào buổi/);
+  assert.match(await say("hôm nay có việc gì không?"), /Chào buổi/);
   await sql("INSERT INTO chat (role, text, ts) VALUES ('janet', 'Gemini lỗi 400: cũ', 1)");
   assert.equal(await say("hôm nay thế nào"), "Dạ vâng.");
   assert.ok(!aiCalls.at(-1).text.includes("lỗi 400"));
   assert.match(aiCalls.at(-1).system, /Xưng "em"/);
+});
+await check("Gemini busy: another model answers; all busy gives a plain message; a bad request is not repeated", async () => {
+  tried = []; busy = (m) => (m === "gemini-3.5-flash-lite" ? 503 : 0);
+  assert.equal(await say("chào em"), "Dạ vâng.");
+  assert.deepEqual(tried, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+  tried = []; busy = () => 503;
+  assert.match(await say("chào em"), /quá tải/);
+  assert.equal(tried.length, 6);
+  assert.match(await say("nhắc 9h mai thử"), /Đã ghi việc/);
+  tried = []; busy = () => 400;
+  await say("chào em");
+  assert.equal(tried.length, 1);
+  busy = () => 0;
 });
 await check(`one run stays under the Free plan's 50 queries and 50 requests (max seen: ${load.db} queries, ${load.net} requests)`, async () => {
   assert.ok(load.db <= 50 && load.net <= 50, JSON.stringify(load));

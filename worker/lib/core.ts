@@ -138,6 +138,8 @@ export async function flushOutbox(env: Env, cfg: Config) {
 }
 
 // ---- Gemini
+const BACKUP_MODELS = ["gemini-3.1-flash-lite", "gemini-3.6-flash"];
+const TRANSIENT = new Set([408, 429, 500, 502, 503, 504]);
 export const aiReady = async (env: Env) => !!(await one(env, "SELECT 1 FROM secrets WHERE key = 'gemini'"));
 
 export async function ai(env: Env, cfg: Config, opts: { kind: string; system: string; prompt: string; smart?: boolean; json?: boolean; max?: number }): Promise<string> {
@@ -146,18 +148,32 @@ export async function ai(env: Env, cfg: Config, opts: { kind: string; system: st
   const day = local(Date.now(), cfg.tz).date;
   const used = await one(env, "SELECT SUM(calls) n FROM usage WHERE day = ?", day);
   if ((used?.n ?? 0) >= cfg.aiDailyCalls) throw new AppError("Đã chạm giới hạn lượt gọi AI trong ngày do bạn đặt.", 429);
-  const model = opts.smart ? cfg.modelSmart : cfg.modelFast;
-  const url = `${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  // Google is often briefly overloaded, one model at a time. Try the chosen model, then the others, then all once more.
+  const models = [...new Set([opts.smart ? cfg.modelSmart : cfg.modelFast, ...(opts.smart ? [cfg.modelFast] : []), ...BACKUP_MODELS])];
   const relay = env.GEMINI_RELAY.get(env.GEMINI_RELAY.idFromName("us"), { locationHint: "wnam" });
-  const res = await relay.call(url, token, JSON.stringify({
+  const body = JSON.stringify({
     systemInstruction: { parts: [{ text: redact(opts.system) }] },
     contents: [{ role: "user", parts: [{ text: redact(opts.prompt) }] }],
     generationConfig: { maxOutputTokens: opts.max ?? 2048, ...(opts.json ? { responseMimeType: "application/json" } : {}) },
-  }));
+  });
+  const start = Date.now();
+  let res = { status: 0, text: "" }, first: typeof res | null = null;
+  for (const [n, model] of [...models, ...models].entries()) {
+    // Zalo replies must finish within about 30 seconds.
+    if (n && Date.now() - start > 16_000) break;
+    if (n === models.length) await new Promise((r) => setTimeout(r, 1000 + Math.random() * 500));
+    res = await relay.call(`${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, token, body);
+    if (res.status === 200) break;
+    first ??= res;
+    // A backup model this key cannot use (404) is skipped; a bad key or request stops at once.
+    if (!TRANSIENT.has(res.status) && !(n && res.status === 404)) break;
+  }
+  if (res.status !== 200 && first) res = first;
   const data = json<Row | null>(res.text, null);
   const tokens = data?.usageMetadata?.totalTokenCount ?? 0;
   await run(env, "INSERT INTO usage (day, kind, calls, tokens) VALUES (?, ?, 1, ?) ON CONFLICT (day, kind) DO UPDATE SET calls = calls + 1, tokens = tokens + excluded.tokens", day, opts.kind, tokens);
-  if (res.status !== 200) throw new AppError(res.status === 429 ? "Gemini báo hết lượt miễn phí lúc này." : `Gemini lỗi ${res.status}: ${String(data?.error?.message ?? "").slice(0, 200)}`, 502);
+  if (res.status !== 200)
+    throw new AppError(res.status === 429 ? "Gemini báo hết lượt miễn phí lúc này. Các câu lệnh như nhắc, việc, ghi nhớ vẫn dùng được." : TRANSIENT.has(res.status) ? "Gemini đang quá tải, đã thử vài model đều bận. Nhắn lại sau ít phút; các câu lệnh như nhắc, việc, ghi nhớ vẫn dùng được." : `Gemini lỗi ${res.status}: ${String(data?.error?.message ?? "").slice(0, 200)}`, 502);
   const text = (data?.candidates?.[0]?.content?.parts ?? []).filter((p: Row) => !p.thought).map((p: Row) => p.text ?? "").join("");
   if (!text) throw new AppError("Gemini không trả về nội dung.", 502);
   return text;
