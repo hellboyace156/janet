@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { CATEGORIES, type Config } from "../shared/config.ts";
 import pkg from "../version.json";
 import { ai, all, AppError, getConfig, getSecret, getSetting, insert, logEvent, one, patchConfig, randomCode, run, sameText, sendZalo, setSecret, setSetting, sha, zalo, type Env, type Row } from "./lib/core.ts";
-import { accountFor, authUrl, calendarEvents, connect, driveSearch, googleAccounts, googleClient, saveClientFile } from "./lib/google.ts";
+import { accountFor, addCalendar, authUrl, calendarEvents, connect, driveSearch, googleAccounts, googleClient, pairBridge, saveClientFile, updateCalendar } from "./lib/google.ts";
 import { clip, json, key, redact } from "./lib/text.ts";
 import { DAY, HOUR, local, MIN, validTz } from "./lib/time.ts";
 import { forget, linkNodes, listClients, saveNode, search } from "./features/brain.ts";
@@ -12,7 +12,7 @@ import { recategorize, removeAccount, startDiscovery } from "./features/mail.ts"
 import { importProfile, resetProfile, saveAnswers } from "./features/profile.ts";
 import { approve, dismiss, edit } from "./features/proposals.ts";
 import { decideLearning, tick } from "./features/rhythm.ts";
-import { addTask, addTaskFromText, endOfDay, finishTask, moveTask, openTasks, toCalendar } from "./features/tasks.ts";
+import { addTask, addTaskFromText, endOfDay, finishTask, KINDS, moveTask, openTasks, removeEvent, toCalendar, undo, updateTask, type Kind } from "./features/tasks.ts";
 import { clientHub, getWork, listWorks, makeWork, planSteps, refineWork, workToDoc, workToDraft } from "./features/work.ts";
 
 type C = Context<{ Bindings: Env }>;
@@ -192,7 +192,8 @@ app.post("/api/chat", async (c) => {
 
 app.post("/api/tasks", async (c) => {
   const b = await body(c);
-  return c.json({ message: await addTaskFromText(c.env, await getConfig(c.env), String(b.text ?? ""), b.calendar === true) });
+  const kind = KINDS.includes(b.kind) ? (b.kind as Kind) : undefined;
+  return c.json({ message: await addTaskFromText(c.env, await getConfig(c.env), String(b.text ?? ""), { kind, waiting_on: kind === "wait" ? String(b.waiting_on ?? "") : undefined }) });
 });
 // Steps the owner ticked after "chia việc". Capped so one request stays inside the free plan.
 app.post("/api/tasks-bulk", async (c) => {
@@ -204,7 +205,7 @@ app.post("/api/tasks-bulk", async (c) => {
   for (const i of items) {
     const due = Number.isFinite(i?.due) && i.due > now ? Number(i.due) : null, title = String(i?.title ?? "").trim();
     if (!title) continue;
-    const task = await addTask(c.env, { title, due, client_id: client, source: "plan" });
+    const task = await addTask(c.env, { title, due, client_id: client, source: "plan", goal: String(b.goal ?? "") || null });
     n++;
     if (due && b.calendar === true && (await toCalendar(c.env, cfg, task, title, due, false)).includes("Đã thêm")) cal++;
   }
@@ -248,21 +249,61 @@ app.get("/api/drive", async (c) => {
 app.get("/api/agenda", async (c) => {
   const acc = await accountFor(c.env, "calendar");
   if (!acc) return c.json({ connected: false, events: [] });
-  const cfg = await getConfig(c.env);
+  const cfg = await getConfig(c.env), days = Math.min(14, Math.max(1, Number(c.req.query("days")) || 1));
   try {
-    const events = await calendarEvents(c.env, acc, Date.now(), endOfDay(cfg.tz) + DAY);
-    return c.json({ connected: true, events: events.map((e) => ({ title: e.summary ?? "Bận", start: e.start?.dateTime ?? e.start?.date, allDay: !e.start?.dateTime, link: e.htmlLink ?? "" })) });
+    const l = local(Date.now(), cfg.tz), from = endOfDay(cfg.tz) - DAY;
+    const events = await calendarEvents(c.env, acc, from, endOfDay(cfg.tz) + (days - 1) * DAY);
+    return c.json({ connected: true, today: l.date, events: events.map((e) => ({ id: e.id, title: e.summary ?? "Bận", start: e.start?.dateTime ?? e.start?.date, end: e.end?.dateTime ?? e.end?.date, allDay: !e.start?.dateTime })) });
   } catch (e) {
     return c.json({ connected: true, events: [], error: (e as Error).message });
   }
 });
+// Events made on the web. The browser asks before it calls delete.
+app.post("/api/events", async (c) => {
+  const b = await body(c), cfg = await getConfig(c.env), acc = await accountFor(c.env, "calendar");
+  if (!acc) throw new AppError("Nối Google trong Cài đặt trước.");
+  const title = clip(redact(String(b.title ?? "")).trim(), 200), at = Number(b.start), end = Number(b.end);
+  if (b.action === "delete") {
+    await removeEvent(c.env, String(b.id));
+    return c.json({ message: "Đã xoá lịch." });
+  }
+  if (!title || !Number.isFinite(at)) throw new AppError("Lịch cần có tên và giờ.");
+  if (b.id) {
+    // A linked task moves with its event, so its reminders follow the new time.
+    const linked = await one(c.env, "SELECT id, due, title FROM tasks WHERE calendar_id = ? AND status = 'open'", String(b.id));
+    if (linked && (linked.due !== at || linked.title !== title)) await updateTask(c.env, cfg, linked.id, { title, ...(linked.due !== at ? { due: at } : {}) });
+    await updateCalendar(c.env, acc, cfg.tz, String(b.id), { title, at, ...(end > at ? { end } : {}) });
+    return c.json({ message: "Đã sửa lịch." });
+  }
+  await addCalendar(c.env, acc, cfg.tz, title, at, false, end > at ? Math.round((end - at) / MIN) : 60);
+  return c.json({ message: "Đã tạo lịch." });
+});
+app.post("/api/bridge", async (c) => {
+  const r = await pairBridge(c.env, String((await body(c)).url ?? ""));
+  return c.json({ message: `Đã nối ${r.email}.` });
+});
+app.post("/api/undo", async (c) => c.json({ message: await undo(c.env, await getConfig(c.env)) }));
+
 app.get("/api/google", async (c) => c.json({ ready: !!(await googleClient(c.env).catch(() => null)), redirect: `${origin(c)}/oauth/google`, accounts: await googleAccounts(c.env) }));
 app.post("/api/tasks/:id", async (c) => {
-  const b = await body(c);
-  if (b.action === "done" || b.action === "dropped") await finishTask(c.env, id(c), b.action);
-  else if (b.action === "move" && Number.isFinite(b.due)) await moveTask(c.env, id(c), b.due);
-  else throw new AppError("Thao tác không hợp lệ.");
-  return c.json({ ok: true });
+  const b = await body(c), n = id(c), cfg = await getConfig(c.env);
+  if (b.action === "done" || b.action === "dropped") {
+    const t = await finishTask(c.env, n, b.action);
+    if (b.removeEvent === true && t.calendar_id) await removeEvent(c.env, t.calendar_id);
+    return c.json({ ok: true });
+  }
+  if (b.action === "move" && Number.isFinite(b.due)) return c.json({ message: `Đã dời.${(await moveTask(c.env, cfg, n, b.due)).note}` });
+  if (b.action === "update") {
+    const p: Row = {};
+    if (typeof b.title === "string") p.title = b.title;
+    if (b.due === null || Number.isFinite(b.due)) p.due = b.due;
+    if (KINDS.includes(b.kind)) p.kind = b.kind;
+    if (typeof b.big === "boolean") p.big = b.big;
+    if ("client_id" in b) p.client_id = Number(b.client_id) || null;
+    for (const k of ["waiting_on", "notes"]) if (typeof b[k] === "string") p[k] = b[k];
+    return c.json({ message: `Đã lưu.${await updateTask(c.env, cfg, n, p)}` });
+  }
+  throw new AppError("Thao tác không hợp lệ.");
 });
 app.post("/api/proposals/:id", async (c) => {
   const b = await body(c), cfg = await getConfig(c.env);
@@ -447,13 +488,43 @@ app.post("/api/brain/link", async (c) => {
 });
 app.delete("/api/brain/:id", async (c) => c.json({ title: await forget(c.env, id(c)) }));
 
+// ---- progress report
+app.get("/api/report", async (c) => {
+  const cfg = await getConfig(c.env), days = Math.min(90, Math.max(7, Number(c.req.query("days")) || 7)), now = Date.now();
+  const since = endOfDay(cfg.tz) - days * DAY;
+  const done = await all(c.env, "SELECT t.done_at, t.due, t.moves, c.name client FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.status = 'done' AND t.done_at >= ? LIMIT 2000", since);
+  const open = await openTasks(c.env);
+  const moved = (await one(c.env, "SELECT COUNT(*) n FROM events WHERE kind = 'task_move' AND ts >= ?", since))!.n;
+  const added = (await one(c.env, "SELECT COUNT(*) n FROM tasks WHERE created >= ?", since))!.n;
+  const byDay = Array.from({ length: days }, (_, i) => ({ date: local(since + i * DAY + HOUR, cfg.tz).date, done: 0 }));
+  const clients: Row = {};
+  const of = (name: string | null) => (clients[name ?? "Việc chung"] ??= { name: name ?? "Việc chung", done: 0, open: 0, late: 0 });
+  for (const t of done) {
+    const d = byDay.find((x) => x.date === local(t.done_at, cfg.tz).date);
+    if (d) d.done++;
+    of(t.client).done++;
+  }
+  for (const t of open) {
+    of(t.client).open++;
+    if (t.due && t.due < now) of(t.client).late++;
+  }
+  const timed = done.filter((t) => t.due);
+  const goals = await all(c.env, "SELECT goal name, COUNT(*) total, SUM(status = 'done') done FROM tasks WHERE goal IS NOT NULL AND status <> 'dropped' GROUP BY goal ORDER BY MAX(created) DESC LIMIT 12");
+  return c.json({
+    days, done: done.length, added, moved, late: open.filter((t) => t.due && t.due < now).length, waiting: open.filter((t) => t.kind === "wait").length,
+    onTime: timed.length ? Math.round((timed.filter((t) => t.done_at <= t.due + DAY / 2).length / timed.length) * 100) : null,
+    byDay, clients: Object.values(clients).sort((a: any, b: any) => b.open + b.done - a.open - a.done), goals,
+    stuck: open.filter((t) => t.moves >= 2).slice(0, 8).map((t) => ({ id: t.id, title: t.title, moves: t.moves })),
+  });
+});
+
 // ---- settings and system
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CHECKS: Partial<Record<keyof Config, (v: any) => boolean>> = {
   tz: (v) => typeof v === "string" && validTz(v), length: (v) => ["short", "medium", "long"].includes(v), order: (v) => ["answer_first", "context_first"].includes(v),
   autonomy: (v) => v === 0 || v === 1, quietFrom: (v) => HM.test(v), quietTo: (v) => HM.test(v), morning: (v) => HM.test(v), evening: (v) => HM.test(v),
   nudge: (v) => ["light", "normal", "firm"].includes(v), inference: (v) => typeof v === "boolean", aiMail: (v) => typeof v === "boolean", gmailLabels: (v) => typeof v === "boolean",
-  aiDailyCalls: (v) => Number.isInteger(v) && v >= 0 && v <= 5000, scanMinutes: (v) => Number.isInteger(v) && v >= 5 && v <= 240, discoverDays: (v) => Number.isInteger(v) && v >= 7 && v <= 365,
+  mailScan: (v) => typeof v === "boolean", aiDailyCalls: (v) => Number.isInteger(v) && v >= 0 && v <= 5000, scanMinutes: (v) => Number.isInteger(v) && v >= 5 && v <= 240, discoverDays: (v) => Number.isInteger(v) && v >= 7 && v <= 365,
   renewalMode: (v) => ["smart", "always"].includes(v), followupDays: (v) => Number.isInteger(v) && v >= 1 && v <= 30, learnEvery: (v) => ["week", "month", "off"].includes(v),
   retentionDays: (v) => Number.isInteger(v) && v >= 30 && v <= 730, modelFast: (v) => /^[\w.-]{3,60}$/.test(v), modelSmart: (v) => /^[\w.-]{3,60}$/.test(v),
   owner: (v) => typeof v === "string" && v.length > 0 && v.length <= 40, you: (v) => typeof v === "string" && v.length > 0 && v.length <= 20, me: (v) => typeof v === "string" && v.length > 0 && v.length <= 20,
@@ -469,6 +540,24 @@ app.post("/api/config", async (c) => {
   // Turning guesses off also removes the ones on file.
   if (patch.inference === false) await run(c.env, "DELETE FROM facts WHERE layer = 'inferred' AND status <> 'rejected'");
   return c.json(cfg);
+});
+app.post("/api/test/:what", async (c) => {
+  const what = c.req.param("what"), cfg = await getConfig(c.env);
+  if (what === "zalo") {
+    if (!(await sendZalo(c.env, "JANET thử kết nối: nhận được tin này là Zalo đang chạy."))) throw new AppError("Chưa ghép Zalo.");
+    return c.json({ message: "Đã gửi tin thử qua Zalo." });
+  }
+  if (what === "gemini") {
+    await ai(c.env, cfg, { kind: "kiểm tra", system: "Trả lời đúng một từ.", prompt: "Trả lời: ok" });
+    return c.json({ message: "Gemini trả lời bình thường." });
+  }
+  if (what === "google") {
+    const acc = await accountFor(c.env, "calendar");
+    if (!acc) throw new AppError("Chưa nối tài khoản Google.");
+    const n = (await calendarEvents(c.env, acc, Date.now(), Date.now() + 7 * DAY)).length;
+    return c.json({ message: `Google trả lời bình thường: ${n} lịch trong 7 ngày tới.` });
+  }
+  throw new AppError("Không có phép thử này.", 404);
 });
 app.post("/api/keys", async (c) => {
   const b = await body(c);
@@ -494,13 +583,23 @@ app.post("/api/keys", async (c) => {
 app.get("/api/system", async (c) => {
   const cfg = await getConfig(c.env), since = local(Date.now() - 29 * DAY, cfg.tz).date, month = Date.now() - 30 * DAY;
   const size = await c.env.DB.prepare("SELECT COUNT(*) n FROM nodes").all();
+  const today = local(Date.now(), cfg.tz).date;
+  const counts = await one(c.env, "SELECT (SELECT COUNT(*) FROM tasks) tasks, (SELECT COUNT(*) FROM nodes WHERE valid_to IS NULL) notes, (SELECT COUNT(*) FROM clients) clients, (SELECT COUNT(*) FROM works) works, (SELECT COUNT(*) FROM chat) chat, (SELECT COUNT(*) FROM works WHERE link IS NOT NULL AND link <> '') docs");
+  const health = {
+    zaloLast: (await one(c.env, "SELECT MAX(ts) n FROM chat WHERE role = 'owner' AND msg_id IS NOT NULL"))!.n,
+    aiToday: (await one(c.env, "SELECT COALESCE(SUM(calls), 0) n FROM usage WHERE day = ?", today))!.n,
+    aiLimit: cfg.aiDailyCalls,
+    aiError: await one(c.env, "SELECT ts, ref, detail FROM events WHERE kind = 'ai_error' ORDER BY id DESC LIMIT 1"),
+    accounts: await googleAccounts(c.env),
+  };
+  const files = await all(c.env, "SELECT id, title, link, updated FROM works WHERE link IS NOT NULL AND link <> '' ORDER BY updated DESC LIMIT 20");
   const count = async (kinds: string[]) => (await one(c.env, `SELECT COUNT(*) n FROM events WHERE ts > ? AND kind IN (${kinds.map(() => "?").join(",")})`, month, ...kinds))!.n;
   const [ok, edited, no] = [await count(["approve"]), await count(["approve_edited"]), await count(["dismiss"])];
   const pair = json<{ code: string } | null>(await getSetting(c.env, "pair_code"), null);
   return c.json({
-    version: pkg.version, dbBytes: (size.meta as Row).size_after ?? null, usage: await all(c.env, "SELECT * FROM usage WHERE day >= ? ORDER BY day", since),
+    counts, health, files, version: pkg.version, dbBytes: (size.meta as Row).size_after ?? null, usage: await all(c.env, "SELECT * FROM usage WHERE day >= ? ORDER BY day", since),
     quality: { ok, edited, no, asked: await count(["edit"]) }, jobs: await all(c.env, "SELECT * FROM jobs ORDER BY last_run DESC LIMIT 20"),
-    events: await all(c.env, "SELECT * FROM events ORDER BY id DESC LIMIT 60"), keys: (await all(c.env, "SELECT key, updated FROM secrets")).filter((k) => !String(k.key).startsWith("google:")),
+    events: await all(c.env, "SELECT * FROM events ORDER BY id DESC LIMIT 60"), keys: (await all(c.env, "SELECT key, updated FROM secrets")).filter((k) => !/^(google|bridge)/.test(String(k.key))),
     pairCode: pair?.code ?? null, sessions: (await one(c.env, "SELECT COUNT(*) n FROM sessions WHERE expires > ?", Date.now()))!.n, updateRepo: c.env.UPDATE_REPO || null,
   });
 });

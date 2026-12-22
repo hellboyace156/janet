@@ -7,7 +7,7 @@ import { api, Area, Button, Empty, Fail, Field, Input, Loading, Panel, Select, T
 
 const local = (ts: number | null) => (ts ? new Date(ts - new Date(ts).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : "");
 
-function Steps({ plan, done, calendar }: { plan: { steps: { title: string; due: number | null }[]; client_id: number | null }; done: () => void; calendar: boolean }) {
+function Steps({ plan, done, calendar }: { plan: { steps: { title: string; due: number | null }[]; client_id: number | null; goal: string }; done: () => void; calendar: boolean }) {
   const act = useAct(), [rows, set] = useState(plan.steps.map((s) => ({ ...s, on: true }))), [cal, setCal] = useState(calendar);
   const patch = (i: number, p: Partial<(typeof rows)[number]>) => set(rows.map((r, j) => (i === j ? { ...r, ...p } : r)));
   const picked = rows.filter((r) => r.on && r.title.trim());
@@ -23,7 +23,7 @@ function Steps({ plan, done, calendar }: { plan: { steps: { title: string; due: 
         ))}
       </ul>
       {calendar && <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--accent)]" checked={cal} onChange={(e) => setCal(e.target.checked)} /> Thêm cả vào Google Calendar</label>}
-      <Button kind="main" className="mt-3" disabled={!picked.length || act.isPending} onClick={() => act.mutate({ path: "/tasks-bulk", data: { items: picked, client_id: plan.client_id, calendar: cal } }, { onSuccess: done })}>Thêm {picked.length} việc</Button>
+      <Button kind="main" className="mt-3" disabled={!picked.length || act.isPending} onClick={() => act.mutate({ path: "/tasks-bulk", data: { items: picked, client_id: plan.client_id, calendar: cal, goal: plan.goal } }, { onSuccess: done })}>Thêm {picked.length} việc</Button>
     </Panel>
   );
 }
@@ -68,7 +68,7 @@ export function WorkPage({ s }: { s: State }) {
   const go = async (what: "work" | "plan") => {
     setBusy(what);
     try {
-      if (what === "plan") setPlan(await api("/plan", { request, client_id: client || null }));
+      if (what === "plan") setPlan({ ...(await api("/plan", { request, client_id: client || null })), goal: request.trim().slice(0, 120) });
       else { setOpen((await api("/works", { kind, request, client_id: client || null, language: lang })).id); await qc.invalidateQueries({ queryKey: ["works"] }); }
     } catch (e) { toast((e as Error).message, true); }
     setBusy("");

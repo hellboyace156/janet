@@ -241,5 +241,5 @@ export async function discoverStep(env: Env, cfg: Config, acc: Row) {
 
 export const scanDue = (acc: Row, cfg: Config, now: number) => !acc.last_scan || now - acc.last_scan >= cfg.scanMinutes * MIN - 20_000;
 export const removeAccount = (env: Env, id: number) => env.DB.batch([
-  env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(id), env.DB.prepare("DELETE FROM secrets WHERE key = ?").bind(`google:${id}`), env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(`google_scopes:${id}`), env.DB.prepare("DELETE FROM discover WHERE account_id = ?").bind(id),
+  env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(id), env.DB.prepare("DELETE FROM secrets WHERE key IN (?, ?)").bind(`google:${id}`, `bridge:${id}`), env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(`google_scopes:${id}`), env.DB.prepare("DELETE FROM discover WHERE account_id = ?").bind(id),
 ]);

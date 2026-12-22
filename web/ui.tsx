@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 export async function api<T = any>(path: string, data?: unknown, method?: string): Promise<T> {
@@ -12,24 +12,60 @@ export async function api<T = any>(path: string, data?: unknown, method?: string
   return out;
 }
 
-const Toast = createContext<(text: string, bad?: boolean) => void>(() => {});
+type Action = { label: string; run: () => void };
+const Toast = createContext<(text: string, bad?: boolean, action?: Action) => void>(() => {});
 export const useToast = () => useContext(Toast);
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [t, set] = useState<{ text: string; bad?: boolean; n: number } | null>(null);
-  const show = useCallback((text: string, bad?: boolean) => {
+  const [t, set] = useState<{ text: string; bad?: boolean; action?: Action; n: number } | null>(null);
+  const show = useCallback((text: string, bad?: boolean, action?: Action) => {
     const n = Date.now();
-    set({ text, bad, n });
-    setTimeout(() => set((c) => (c?.n === n ? null : c)), bad ? 7000 : 4000);
+    set({ text, bad, action, n });
+    setTimeout(() => set((c) => (c?.n === n ? null : c)), bad || action ? 7000 : 4000);
   }, []);
   return (
     <Toast.Provider value={show}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-20 z-50 flex justify-center md:bottom-6">
-        {t && <div key={t.n} className={`rise max-w-lg whitespace-pre-line rounded-xl px-4 py-3 text-sm font-medium shadow-lg ${t.bad ? "bg-warn-tint text-warn" : "bg-ink text-bg"}`}>{t.text}</div>}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-20 z-[60] flex justify-center md:bottom-6">
+        {t && (
+          <div key={t.n} className={`rise flex max-w-lg items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg ${t.bad ? "border-late bg-surface text-late" : "border-accent bg-surface text-ink"}`}>
+            <span className="whitespace-pre-line">{t.text}</span>
+            {t.action && <button type="button" className="pointer-events-auto shrink-0 font-semibold text-accent underline underline-offset-2" onClick={() => { set(null); t.action!.run(); }}>{t.action.label}</button>}
+          </div>
+        )}
       </div>
     </Toast.Provider>
   );
 }
+
+/** Bottom sheet on a phone, centred box on a wide screen. */
+export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} onClose={close} onClick={(e) => e.target === ref.current && close()} aria-label={title}
+      className="m-0 mt-auto max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-xl border-t border-accent bg-surface p-0 text-ink backdrop:bg-black/60 sm:m-auto sm:max-w-md sm:rounded-xl sm:border">
+      <div className="space-y-3 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="hud-title text-lg font-semibold">{title}</h2>
+          <Button small kind="quiet" onClick={close}>Đóng</Button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+export const Meter = ({ label, used, max, unit = "" }: { label: string; used: number; max: number; unit?: string }) => {
+  const share = max > 0 ? Math.min(1, used / max) : 0;
+  return (
+    <div>
+      <div className="flex justify-between gap-3 text-sm"><span>{label}</span><span className="tabular-nums text-muted">{used.toLocaleString("vi-VN")} / {max.toLocaleString("vi-VN")}{unit}</span></div>
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-sunk" role="meter" aria-label={label} aria-valuenow={used} aria-valuemin={0} aria-valuemax={max}>
+        <div className={`h-full rounded-full ${share >= 0.8 ? "bg-late" : "bg-accent"}`} style={{ width: `${Math.max(used ? 2 : 0, share * 100)}%` }} />
+      </div>
+    </div>
+  );
+};
 
 /** Runs a write, refreshes everything on screen, and says what happened. */
 export function useAct() {
@@ -37,7 +73,7 @@ export function useAct() {
   return useMutation({
     mutationFn: ({ path, data, method }: { path: string; data?: unknown; method?: string; done?: string }) => api(path, method === "DELETE" ? undefined : (data ?? {}), method ?? "POST"),
     onSuccess: (r: any, v) => {
-      const text = r?.message ?? v.done;
+      const text = r?.message ?? r?.reply ?? v.done;
       if (text) toast(text);
       return qc.invalidateQueries();
     },
@@ -47,21 +83,21 @@ export function useAct() {
 
 type Kind = "main" | "plain" | "quiet" | "warn";
 const KINDS: Record<Kind, string> = {
-  main: "bg-accent text-on-accent hover:brightness-110",
+  main: "bg-accent text-on-accent glow hover:brightness-110",
   plain: "border border-line bg-surface hover:bg-sunk",
   quiet: "text-muted hover:bg-sunk hover:text-ink",
-  warn: "border border-line text-warn hover:bg-warn-tint",
+  warn: "border border-line text-late hover:bg-sunk",
 };
 export const Button = ({ kind = "plain", small, className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: Kind; small?: boolean }) => (
   <button type="button" {...p} className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors ${small ? "min-h-9 px-3 text-sm" : "min-h-11 px-4"} ${KINDS[kind]} ${className}`} />
 );
 
 export const Panel = ({ title, note, action, children, className = "" }: { title?: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) => (
-  <section className={`rounded-2xl border border-line bg-surface p-4 sm:p-5 ${className}`}>
+  <section className={`hud-panel p-4 sm:p-5 ${className}`}>
     {(title || action) && (
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
-          {title && <h2 className="text-[17px] font-semibold leading-snug">{title}</h2>}
+          {title && <h2 className="hud-title text-[17px] font-semibold leading-snug">{title}</h2>}
           {note && <p className="mt-0.5 max-w-prose text-sm text-muted">{note}</p>}
         </div>
         {action}

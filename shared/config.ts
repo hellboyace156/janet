@@ -25,6 +25,8 @@ export interface Config {
   nudge: "light" | "normal" | "firm";
   shortcuts: Record<string, string>;
   inference: boolean;
+  /** Reads and sorts mail, suggests playbook lines, chases unanswered mail. Off by default. */
+  mailScan: boolean;
   /** Sends redacted mail excerpts to the AI. Off until the owner turns it on. */
   aiMail: boolean;
   aiDailyCalls: number;
@@ -56,6 +58,7 @@ export const DEFAULTS: Config = {
   nudge: "normal",
   shortcuts: {},
   inference: true,
+  mailScan: false,
   aiMail: false,
   aiDailyCalls: 200,
   modelFast: "gemini-3.5-flash-lite",
@@ -65,6 +68,6 @@ export const DEFAULTS: Config = {
   discoverDays: 90,
   renewalMode: "smart",
   followupDays: 3,
-  learnEvery: "week",
+  learnEvery: "off",
   retentionDays: 180,
 };

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Upload } from "lucide-react";
-import { api, Button, Fail, Loading, Panel, Tag, useAct, useToast } from "./ui.tsx";
+import script from "../apps-script/janet-bridge.gs?raw";
+import { api, Button, Fail, Input, Loading, Panel, Tag, useAct, useToast } from "./ui.tsx";
 
 export const useGoogle = () => useQuery({ queryKey: ["google"], queryFn: () => api<{ ready: boolean; redirect: string; accounts: any[] }>("/google") });
 
@@ -53,6 +54,34 @@ function Prepare({ redirect }: { redirect: string }) {
   );
 }
 
+function Bridge({ open }: { open: boolean }) {
+  const act = useAct(), toast = useToast(), [url, setUrl] = useState("");
+  const copy = () => navigator.clipboard.writeText(script).then(() => toast("Đã chép mã."), () => toast("Trình duyệt không cho chép.", true));
+  return (
+    <details open={open}>
+      <summary className="font-semibold text-accent">Nối một tài khoản Google (khoảng 3 phút)</summary>
+      <ol className="mt-3 list-decimal space-y-3 pl-5 text-sm">
+        <li>
+          <p>Chép mã, rồi mở trang script mới, xoá chữ có sẵn, dán vào và bấm Lưu.</p>
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            <Button small kind="main" onClick={copy}><Copy size={14} aria-hidden /> Chép mã</Button>
+            <a className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 font-medium" href="https://script.new" target="_blank" rel="noreferrer">Mở script.new</a>
+          </div>
+        </li>
+        <li>Bấm <b>Deploy</b> &gt; <b>New deployment</b> &gt; loại <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Bấm Deploy rồi cho phép quyền. Màn hình "Google hasn't verified this app": chọn Advanced, rồi Go to (tên script).</li>
+        <li>
+          <p>Chép <b>Web app URL</b> (kết thúc bằng /exec) dán vào đây.</p>
+          <form className="mt-1.5 flex gap-2" onSubmit={(e) => { e.preventDefault(); act.mutate({ path: "/bridge", data: { url } }, { onSuccess: () => setUrl("") }); }}>
+            <Input aria-label="Web app URL" placeholder="https://script.google.com/macros/s/…/exec" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <Button type="submit" kind="main" disabled={!url.trim() || act.isPending}>{act.isPending ? "Đang nối…" : "Nối"}</Button>
+          </form>
+        </li>
+      </ol>
+      <p className="mt-2 text-xs text-muted">Script nằm trong tài khoản của bạn, chạy bằng quyền của bạn. Mã không có lệnh gửi mail hay xoá mail, file; chỉ xoá lịch sau khi bạn xác nhận. Google sẽ hỏi quyền rộng (toàn bộ Gmail, Drive, Lịch) vì script cần tạo nháp và tìm file.</p>
+    </details>
+  );
+}
+
 export function GooglePanel() {
   const q = useGoogle(), act = useAct();
   if (q.error) return <Fail error={q.error} />;
@@ -60,27 +89,26 @@ export function GooglePanel() {
   const d = q.data;
   const yes = (on: boolean, name: string) => <Tag warn={!on}>{on && <Check size={11} className="mr-0.5 inline" aria-hidden />}{on ? name : `chưa có ${name}`}</Tag>;
   return (
-    <Panel title="Google: Gmail, Lịch, Drive" note="JANET đọc mail và tạo bản nháp, xem và thêm lịch, tìm file và tạo Google Doc. Không có lệnh gửi hay xoá.">
+    <Panel title="Tài khoản Google" note="Lịch, Drive, Google Doc và nháp mail.">
       {!!d.accounts.length && (
-        <ul className="mb-4 divide-y divide-line">
+        <ul className="mb-3 divide-y divide-line">
           {d.accounts.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center gap-2 py-2.5">
               <div className="min-w-0 flex-1 basis-56">
                 <p className="truncate font-medium">{a.email}</p>
-                <p className="flex flex-wrap gap-1.5">{yes(a.gmail, "Gmail")}{yes(a.calendar, "Lịch")}{yes(a.drive, "Drive")}{!a.enabled && <Tag warn>tạm dừng</Tag>}</p>
-                {a.error && <p className="text-sm text-warn">{a.error}</p>}
+                <p className="flex flex-wrap gap-1.5"><Tag>{a.bridge ? "qua Apps Script" : "đăng nhập Google"}</Tag>{yes(a.calendar, "Lịch")}{yes(a.drive, "Drive")}{yes(a.gmail, "Gmail")}{!a.enabled && <Tag warn>tạm dừng</Tag>}</p>
+                {a.error && <p className="text-sm text-late">{a.error}</p>}
               </div>
               <Button small kind="warn" onClick={() => confirm(`Ngắt ${a.email} khỏi JANET? Mail, lịch và file thật không bị ảnh hưởng.`) && act.mutate({ path: `/accounts/${a.id}`, data: { action: "remove" }, done: "Đã ngắt." })}>Ngắt</Button>
             </li>
           ))}
         </ul>
       )}
-      {d.ready ? (
-        <div className="space-y-2">
-          <GoogleButton label={d.accounts.length ? "Thêm hoặc cấp lại quyền" : "Đăng nhập với Google"} />
-          <p className="text-sm text-muted">Google sẽ báo "app chưa xác minh" vì đây là app riêng của bạn: chọn Nâng cao, rồi Đi tới JANET. Đánh dấu đủ các ô quyền.</p>
-        </div>
-      ) : <Prepare redirect={d.redirect} />}
+      <Bridge open={!d.accounts.length} />
+      <details className="mt-3">
+        <summary className="text-sm text-muted">Nâng cao: đăng nhập bằng Google Cloud (chỉ cần khi quét mail)</summary>
+        <div className="mt-3">{d.ready ? <GoogleButton /> : <Prepare redirect={d.redirect} />}</div>
+      </details>
     </Panel>
   );
 }

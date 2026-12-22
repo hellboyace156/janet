@@ -1,6 +1,6 @@
 {
   "name": "janet",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,8 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",
     "@fontsource/be-vietnam-pro": "^5.1.0",
+    "@fontsource/chakra-petch": "^5.3.1",
+    "@fontsource/exo-2": "^5.3.1",
     "@tailwindcss/vite": "^4.0.0",
     "@tanstack/react-query": "^5.60.0",
     "@types/node": "^22.0.0",

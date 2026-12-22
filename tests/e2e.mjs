@@ -8,6 +8,20 @@ const PORT = 8799, MOCK = 8798, BASE = `http://localhost:${PORT}`, KEEP = proces
 const sent = [], aiCalls = [], drafts = [], gmailWrites = [], docs = [], driveQueries = [];
 let busy = () => 0, tried = [], hook = null, historyId = 100, inbox = [], pageMails = [], calendar = [];
 const b64 = (s) => Buffer.from(s).toString("base64url");
+const script = { key: null, events: [], calls: [] };
+function bridge(b) {
+  script.calls.push(b.action);
+  if (b.action === "pair") { if (script.key && script.key !== b.key) return { ok: false, error: "paired" }; script.key = b.key; return { ok: true, email: "boss@gmail.com" }; }
+  if (b.key !== script.key) return { ok: false, error: "denied" };
+  const ev = (e) => ({ id: e.id, summary: e.title, start: { dateTime: e.start }, end: { dateTime: e.end } });
+  if (b.action === "events") return { ok: true, data: script.events.filter((e) => e.start >= b.from && e.start < b.to).map(ev) };
+  if (b.action === "addEvent") { const e = { id: "e" + (script.events.length + 1), title: b.title, start: b.start, end: b.end }; script.events.push(e); return { ok: true, data: ev(e) }; }
+  if (b.action === "updateEvent") { const e = script.events.find((x) => x.id === b.id); if (b.title) e.title = b.title; if (b.start) { const len = Date.parse(e.end) - Date.parse(e.start); e.start = b.start; e.end = b.end ?? new Date(Date.parse(b.start) + len).toISOString(); } return { ok: true, data: ev(e) }; }
+  if (b.action === "deleteEvent") { script.events = script.events.filter((x) => x.id !== b.id); return { ok: true, data: {} }; }
+  if (b.action === "search") return { ok: true, data: [{ id: "f9", name: "Menu 2027", webViewLink: "https://drive.google.com/f9" }] };
+  if (b.action === "doc") return { ok: true, data: { url: "https://docs.google.com/document/d/bridge/edit" } };
+  return { ok: true, data: {} };
+}
 const mk = (id, from, subject, snippet, extra = {}) => ({
   id, threadId: "t" + id, internalDate: String(Date.now()), snippet, labelIds: extra.labels ?? ["INBOX"],
   payload: { mimeType: "text/plain", body: { data: b64(extra.body ?? snippet) }, headers: [["From", from], ["To", extra.to ?? "me@gmail.com"], ["Subject", subject], ["Message-ID", `<${id}@x>`], ...(extra.heads ?? [])].map(([name, value]) => ({ name, value })) },
@@ -21,6 +35,7 @@ const mock = createServer((req, res) => {
   req.on("end", () => {
     const url = new URL(req.url, "http://x"), p = url.pathname, body = raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
     const ok = (v, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };
+    if (p === "/script") return ok(bridge(JSON.parse(raw)));
     if (p.startsWith("/bot")) {
       if (!p.startsWith("/bot123456:")) return ok({ ok: false, description: "Unauthorized" }, 401);
       if (p.endsWith("getMe")) return ok({ ok: true, result: { account_name: "JANET Test" } });
@@ -112,6 +127,8 @@ await check("setup: wrong code refused, bad keys refused, works once, then locks
   await zaloSays(r.zalo.code);
   await wait(() => sent.length, "pair message");
   assert.equal(sent.length, 1);
+  assert.equal((await get("/api/state")).config.mailScan, false);
+  await post("/api/config", { mailScan: true, learnEvery: "week" });
 });
 await check("keys are encrypted at rest and never returned", async () => {
   const rows = JSON.stringify(await sql("SELECT * FROM secrets")) + JSON.stringify(await sql("SELECT * FROM settings"));
@@ -160,7 +177,7 @@ await check("profile facts can be edited and deleted; guessing can be turned off
   assert.equal((await call("/api/config", { retentionDays: 1 })).status, 400);
 });
 await check("tasks: add, remind once, finish", async () => {
-  assert.match(await say("nhắc 3h chiều mai gọi khách"), /Đã ghi việc 1: gọi khách, 15:00 ngày mai/);
+  assert.match(await say("nhắc 3h chiều mai gọi khách"), /Đã ghi nhắc 1: gọi khách, 15:00 ngày mai/);
   await sql("UPDATE tasks SET due = " + (Date.now() - 1000) + ", next_remind = " + (Date.now() - 1000));
   const n = sent.length;
   await Promise.all([call("/hook/test/none", {}), call("/hook/test/none", {})]);
@@ -374,9 +391,9 @@ await check("Gemini busy: another model answers; all busy gives a plain message;
   assert.equal(await say("chào em"), "Dạ vâng.");
   assert.deepEqual(tried, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
   tried = []; busy = () => 503;
-  assert.match(await say("chào em"), /quá tải/);
+  assert.match(await say("chào em"), /hơi nghẽn/);
   assert.equal(tried.length, 6);
-  assert.match(await say("nhắc 9h mai thử"), /Đã ghi việc/);
+  assert.match(await say("nhắc 9h mai thử"), /Đã ghi nhắc/);
   tried = []; busy = () => 400;
   await say("chào em");
   assert.equal(tried.length, 1);
@@ -384,6 +401,63 @@ await check("Gemini busy: another model answers; all busy gives a plain message;
 });
 await check(`one run stays under the Free plan's 50 queries and 50 requests (max seen: ${load.db} queries, ${load.net} requests)`, async () => {
   assert.ok(load.db <= 50 && load.net <= 50, JSON.stringify(load));
+});
+await check("bridge: pairs once, key stays encrypted, becomes the account used", async () => {
+  assert.match((await call("/api/bridge", { url: "https://evil.example/exec" })).v.error, /script\.google\.com/);
+  assert.match((await post("/api/bridge", { url: `http://localhost:${MOCK}/script` })).message, /boss@gmail\.com/);
+  const g = await get("/api/google");
+  assert.ok(g.accounts.some((a) => a.bridge && a.email === "boss@gmail.com" && a.calendar && a.drive));
+  assert.ok(!JSON.stringify([await get("/api/export"), await get("/api/system"), await sql("SELECT * FROM secrets")]).includes(script.key));
+  assert.match(await say("tìm file menu"), /drive\.google\.com\/f9/);
+});
+await check("events and reminders are told apart; calendar follows moves, deletes ask first", async () => {
+  for (const t of (await get("/api/today")).tasks) await post(`/api/tasks/${t.id}`, { action: "dropped" });
+  assert.match(await say("họp Nova 10h sáng mai"), /hơi nghẽn|Dạ vâng/);
+  assert.match(await say("nhắc họp Nova 10h sáng mai"), /Đã ghi nhắc/);
+  assert.equal(script.events.length, 0);
+  assert.match(await say("tạo lịch 14h mai họp Nova"), /Đã ghi lịch \d+: họp Nova[\s\S]*Google Calendar/);
+  assert.equal(script.events.length, 1);
+  assert.match(await say("việc 15h mai gửi báo cáo Nova"), /Đã ghi việc|Đã ghi nhắc/);
+  assert.equal(script.events.length, 1);
+  const before = script.events[0].start;
+  assert.match(await say("đổi lịch họp Nova sang 16h mai"), /Đã đổi/);
+  assert.notEqual(script.events[0].start, before);
+  await say("hoàn tác");
+  assert.equal(script.events[0].start, before);
+  assert.match(await say("xoá lịch họp Nova"), /Nhắn "ok"/);
+  assert.equal(await say("không"), "Giữ nguyên, không xoá.");
+  assert.equal(script.events.length, 1);
+  await say("xoá lịch họp Nova");
+  assert.match(await say("ok"), /Đã xoá lịch/);
+  assert.equal(script.events.length, 0);
+});
+await check("waiting on others, questions are not tasks, undo", async () => {
+  assert.match(await say("chờ Nova gửi ảnh, thứ 6"), /Đã ghi việc đang chờ/);
+  const w = (await get("/api/today")).tasks.find((t) => t.kind === "wait");
+  assert.equal(w.waiting_on, "Nova");
+  assert.match(await say("còn gì"), /Đang chờ:\n\d+\. Chờ Nova/);
+  const n = (await get("/api/today")).tasks.length;
+  await say("việc này làm sao?");
+  assert.equal((await get("/api/today")).tasks.length, n);
+  assert.match(await say(`xong ${w.id}`), /Xong/);
+  assert.match(await say("hoàn tác"), /Đã hoàn tác/);
+  assert.equal((await get("/api/today")).tasks.length, n);
+});
+await check("web: edit a task, make and delete an event, report and health", async () => {
+  const t = (await get("/api/today")).tasks[0];
+  await post(`/api/tasks/${t.id}`, { action: "update", title: "tên mới", waiting_on: "" });
+  assert.ok((await get("/api/today")).tasks.some((x) => x.title === "tên mới"));
+  const at = Date.now() + 3600_000;
+  await post("/api/events", { title: "Gặp khách", start: at, end: at + 3600_000 });
+  const a = await get("/api/agenda?days=7");
+  assert.ok(a.events.some((e) => e.title === "Gặp khách"));
+  await post("/api/events", { action: "delete", id: a.events.find((e) => e.title === "Gặp khách").id });
+  await post(`/api/tasks/${t.id}`, { action: "done" });
+  const r = await get("/api/report?days=7");
+  assert.ok(r.done >= 1 && r.byDay.length === 7 && r.clients.length);
+  const sys = await get("/api/system");
+  assert.ok(sys.counts.tasks >= 1 && sys.health.accounts.length >= 1 && Array.isArray(sys.files));
+  assert.match((await post("/api/test/google", {})).message, /Google trả lời/);
 });
 if (!KEEP) await check("erase removes everything but the connection", async () => {
   assert.equal((await call("/api/erase", { confirm: "x" })).status, 400);

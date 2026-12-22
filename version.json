@@ -1,1 +1,4 @@
-{"version": "1.1.1", "notes": "Đăng nhập Google một nút (Gmail, Lịch, Drive). Trang Soạn, chia việc, trang làm việc theo khách."}
+{
+  "version": "1.2.0",
+  "notes": "Giao diện HUD mới, một màn Hôm nay, nối Google qua Apps Script, tạo/sửa/xoá lịch, việc đang chờ, Báo cáo, theo dõi kết nối. Quét mail tắt mặc định."
+}

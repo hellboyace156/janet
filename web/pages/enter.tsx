@@ -19,12 +19,12 @@ export function Setup({ s }: { s: State }) {
   const [f, set] = useState({ code: "", gemini: "", zalo: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState<Error | null>(null);
   const [pair, setPair] = useState<{ bot: string; code: string } | null>(null);
-  const next = async () => { await qc.invalidateQueries(); go("/onboarding"); };
+  const next = async () => { await qc.invalidateQueries(); go("/"); };
 
   if (pair) return (
     <Shell title="Còn một bước: ghép với Zalo" lead={`Mở Zalo, vào bot ${pair.bot} và gửi đúng mã này. JANET sẽ chỉ nghe lời người gửi mã.`}>
       <p className="mb-6 select-all rounded-2xl border border-line bg-surface py-6 text-center text-4xl font-semibold tracking-[0.2em]">{pair.code}</p>
-      <Button kind="main" onClick={next}>Tiếp tục làm quen</Button>
+      <Button kind="main" onClick={next}>Vào JANET</Button>
     </Shell>
   );
   if (s.codeIssues.length) return (

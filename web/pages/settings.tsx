@@ -4,7 +4,7 @@ import { strToU8, zipSync } from "fflate";
 import type { Config } from "../../shared/config.ts";
 import { GooglePanel } from "../google.tsx";
 import { Go, type State } from "../main.tsx";
-import { api, Button, Empty, Fail, Field, Input, Loading, Panel, Select, Switch, useAct, useToast, when } from "../ui.tsx";
+import { api, Button, Empty, Fail, Field, Input, Loading, Meter, Panel, Select, Switch, Tag, useAct, useToast, when } from "../ui.tsx";
 
 const save = (name: string, data: BlobPart, type: string) => {
   const url = URL.createObjectURL(new Blob([data], { type }));
@@ -12,6 +12,20 @@ const save = (name: string, data: BlobPart, type: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
 const stamp = () => new Date().toISOString().slice(0, 10);
+
+function Line({ name, ok, detail, test }: { name: string; ok: boolean; detail: ReactNode; test: string }) {
+  const act = useAct();
+  return (
+    <li className="flex flex-wrap items-center gap-2 py-2.5">
+      <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${ok ? "bg-accent glow" : "bg-warn"}`} />
+      <div className="min-w-0 flex-1 basis-48">
+        <p className="font-medium">{name} <Tag warn={!ok}>{ok ? "đang chạy" : "cần xem"}</Tag></p>
+        <p className="text-sm text-muted [overflow-wrap:anywhere]">{detail}</p>
+      </div>
+      <Button small disabled={act.isPending} onClick={() => act.mutate({ path: `/test/${test}` })}>{act.isPending ? "Đang thử…" : "Thử"}</Button>
+    </li>
+  );
+}
 
 /** One Markdown file per note, linked with [[name]]. */
 function markdown(d: any) {
@@ -44,7 +58,7 @@ function KeyForm({ title, note, ready, fields }: { title: string; note: ReactNod
 
 export function SettingsPage({ s }: { s: State }) {
   const q = useQuery({ queryKey: ["system"], queryFn: () => api("/system") }), act = useAct(), toast = useToast(), c = s.config!, [wipe, setWipe] = useState("");
-  const [theme, setTheme] = useState(() => { try { return localStorage.getItem("theme") ?? "system"; } catch { return "system"; } });
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem("theme") ?? "dark"; } catch { return "dark"; } });
   useEffect(() => {
     const p = new URLSearchParams(location.search);
     if (p.get("error")) toast(p.get("error")!, true);
@@ -64,21 +78,42 @@ export function SettingsPage({ s }: { s: State }) {
   const out = (kind: "json" | "md") => api("/export").then((x) => (kind === "json" ? save(`janet-${stamp()}.json`, JSON.stringify(x, null, 1), "application/json") : save(`janet-bo-nao-${stamp()}.zip`, markdown(x) as BlobPart, "application/zip")), (e) => toast(e.message, true));
   return (
     <div className="space-y-5">
-      <GooglePanel />
-      <Panel title="Thêm">
-        <div className="flex flex-wrap gap-4 text-sm font-semibold text-accent">
-          <Go to="/me" className="underline underline-offset-2">Về bạn: cách JANET xưng hô và làm việc</Go>
-          <Go to="/playbook" className="underline underline-offset-2">Playbook: cách xử lý từng loại việc</Go>
+      <Panel title="Theo dõi kết nối">
+        <ul className="divide-y divide-line">
+          <Line name="Zalo" test="zalo" ok={s.paired === true} detail={s.paired ? (d.health.zaloLast ? `Tin gần nhất từ bạn: ${when(d.health.zaloLast)}` : "Đã ghép, chưa nhận tin nào.") : "Chưa ghép."} />
+          <Line name="Gemini" test="gemini" ok={has("gemini") && !(d.health.aiError && d.health.aiError.ts > Date.now() - 3_600_000)} detail={!has("gemini") ? "Chưa có khoá." : d.health.aiError ? `Lỗi gần nhất ${when(d.health.aiError.ts)}: mã ${d.health.aiError.ref}` : "Chưa ghi nhận lỗi."} />
+          <Line name="Google" test="google" ok={d.health.accounts.some((a: any) => a.enabled && !a.error)} detail={d.health.accounts.length ? d.health.accounts.map((a: any) => a.error ? `${a.email}: ${a.error}` : a.email).join(" · ") : "Chưa nối tài khoản."} />
+        </ul>
+      </Panel>
+      <Panel title="Hạn mức" note="JANET tự đếm; số liệu chính thức nằm trong bảng điều khiển của từng dịch vụ.">
+        <div className="space-y-3">
+          <Meter label="Lượt gọi AI hôm nay (giới hạn bạn đặt)" used={d.health.aiToday} max={d.health.aiLimit} />
+          {d.dbBytes != null && <Meter label="Dung lượng dữ liệu (gói miễn phí)" used={+(d.dbBytes / 1048576).toFixed(1)} max={500} unit=" MB" />}
         </div>
+      </Panel>
+      <GooglePanel />
+      <Panel title="Bộ nhớ và tài liệu" note={`${d.counts.notes} ghi chú · ${d.counts.tasks} việc · ${d.counts.clients} khách · ${d.counts.works} bản soạn · ${d.counts.chat} tin nhắn`}>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <Go to="/brain" className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-sm font-medium">Xem và sửa kiến thức</Go>
+          <Go to="/work" className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-sm font-medium">Bản đã soạn</Go>
+        </div>
+        {d.files.length ? (
+          <ul className="divide-y divide-line text-sm">{d.files.map((f: any) => <li key={f.id} className="flex flex-wrap justify-between gap-2 py-1.5"><a href={f.link} target="_blank" rel="noreferrer" className="min-w-0 font-medium text-accent underline underline-offset-2 [overflow-wrap:anywhere]">{f.title || "Tài liệu"}</a><span className="text-muted">{when(f.updated)}</span></li>)}</ul>
+        ) : <Empty>Chưa có tài liệu nào được lưu lên Drive.</Empty>}
       </Panel>
       <Panel title="Kết nối khác" note="Khoá được mã hoá trước khi lưu và không bao giờ hiện lại.">
         {d.pairCode && !s.paired && <p className="mb-4 rounded-xl bg-tint p-4">Gửi mã <b className="select-all text-lg tracking-widest">{d.pairCode}</b> cho bot của bạn trên Zalo để ghép.</p>}
         <KeyForm title="Zalo" note={s.paired ? "Đã ghép. Thay token sẽ cần ghép lại." : "Dán token bot, JANET tự cài webhook rồi đưa mã ghép."} ready={has("zalo")} fields={[{ k: "zalo", label: "Token bot" }]} />
         <KeyForm title="Gemini" note="Chỉ cần cho trò chuyện tự do, soạn nháp và đọc hồ sơ. Nhắc việc, phân loại và tìm kiếm vẫn chạy khi không có khoá." ready={has("gemini")} fields={[{ k: "gemini", label: "Khoá API" }]} />
       </Panel>
-      <Panel title="Quyền riêng tư">
+      <Panel title="Quét mail (tắt mặc định)">
+        <Switch on={c.mailScan} set={(v) => put({ mailScan: v })} label="Quét mail, playbook, nhắc mail chưa trả lời" note="Chỉ chạy với tài khoản đăng nhập bằng Google Cloud (mục Nâng cao). Tài khoản nối qua Apps Script không bị đọc mail." />
+        {c.mailScan && (
+          <>
         <Switch on={c.aiMail} set={(v) => (!v || confirm("Khi bật, JANET gửi tiêu đề và một phần nội dung mail sang Gemini để phân loại và soạn nháp. Số thẻ, mã OTP và mật khẩu được xoá trước.\n\nỞ gói Gemini miễn phí, Google được dùng nội dung này để cải thiện sản phẩm. Cân nhắc nếu mail có thông tin của khách.\n\nBật?")) && put({ aiMail: v })} label="Cho AI đọc trích đoạn mail" note="Đang tắt thì mail chỉ được phân loại bằng luật, bản nháp dùng mẫu có sẵn. Gemini gói miễn phí dùng nội dung gửi lên để cải thiện sản phẩm của Google." />
         <Switch on={c.gmailLabels} set={(v) => put({ gmailLabels: v })} label="Gắn nhãn JANET trong Gmail" />
+          </>
+        )}
       </Panel>
       <Panel title="Nhịp làm việc">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -88,7 +123,7 @@ export function SettingsPage({ s }: { s: State }) {
           {pick("learnEvery", "Điều mới JANET học", [["week", "Mỗi thứ Sáu"], ["month", "Mỗi tháng"], ["off", "Tắt"]])}
           {num("scanMinutes", "Đọc mail mỗi (phút)")}{num("followupDays", "Nhắc mail chưa trả lời sau (ngày)")}{num("discoverDays", "Tìm loại việc trong (ngày)")}
           {num("retentionDays", "Giữ nhật ký và mail (ngày)")}
-          <Field label="Giao diện">{(id) => <Select id={id} value={theme} onChange={(e) => { setTheme(e.target.value); try { localStorage.setItem("theme", e.target.value); } catch { /* storage may be blocked */ } document.documentElement.dataset.theme = e.target.value === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : e.target.value; }}><option value="system">Theo máy</option><option value="light">Sáng</option><option value="dark">Tối</option></Select>}</Field>
+          <Field label="Giao diện">{(id) => <Select id={id} value={theme} onChange={(e) => { setTheme(e.target.value); try { localStorage.setItem("theme", e.target.value); } catch { /* storage may be blocked */ } document.documentElement.dataset.theme = e.target.value === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : e.target.value; }}><option value="dark">HUD (tối)</option><option value="light">Sáng</option><option value="system">Theo máy</option></Select>}</Field>
         </div>
       </Panel>
       <Panel title="AI và chất lượng" note={`30 ngày qua: ${calls} lượt gọi AI, ${tokens.toLocaleString("vi-VN")} token.${decided ? ` Bạn duyệt không cần sửa ${Math.round((d.quality.ok / decided) * 100)}% trong ${decided} đề xuất, phải dặn thêm ${d.quality.asked} lần.` : ""}`}>

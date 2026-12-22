@@ -1,12 +1,15 @@
 @import "tailwindcss";
-@import "@fontsource/be-vietnam-pro/400.css";
-@import "@fontsource/be-vietnam-pro/500.css";
-@import "@fontsource/be-vietnam-pro/600.css";
+@import "@fontsource/exo-2/400.css";
+@import "@fontsource/exo-2/500.css";
+@import "@fontsource/exo-2/600.css";
+@import "@fontsource/chakra-petch/500.css";
+@import "@fontsource/chakra-petch/600.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme inline {
-  --font-sans: "Be Vietnam Pro", system-ui, sans-serif;
+  --font-sans: "Exo 2", system-ui, sans-serif;
+  --font-hud: "Chakra Petch", "Exo 2", system-ui, sans-serif;
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-sunk: var(--sunk);
@@ -18,26 +21,60 @@
   --color-tint: var(--tint);
   --color-warn: var(--warn);
   --color-warn-tint: var(--warn-tint);
+  --color-late: var(--late);
 }
 :root {
   color-scheme: light;
-  --bg: #eef2f1; --surface: #ffffff; --sunk: #e5ebe9; --ink: #12211f; --muted: #52635f; --line: #d3dcd9;
-  --accent: #0e6e5c; --on-accent: #ffffff; --tint: #dcefe9; --warn: #a14208; --warn-tint: #fbe9d9;
+  --bg: #eef5f7; --surface: #ffffff; --sunk: #e3eef2; --ink: #0b2430; --muted: #4a6571; --line: #c9dde4;
+  --accent: #05708f; --on-accent: #ffffff; --tint: #d6eef5; --warn: #94560a; --warn-tint: #fdeccd; --late: #c22b43;
+  --glow: rgb(5 112 143 / .08); --card: var(--surface);
 }
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1514; --surface: #15201e; --sunk: #1d2a28; --ink: #e5eeeb; --muted: #9db0ab; --line: #2a3a37;
-  --accent: #62cfb5; --on-accent: #08201a; --tint: #17372f; --warn: #f3a866; --warn-tint: #3a2513;
+  --bg: #01060d; --surface: #051421; --sunk: #0a2234; --ink: #e2f8ff; --muted: #93bccb; --line: #154054;
+  --accent: #38e1ff; --on-accent: #01141d; --tint: #07293a; --warn: #ffb627; --warn-tint: #2b1f08; --late: #ff6b7d;
+  --glow: rgb(56 225 255 / .16); --card: linear-gradient(130deg, rgb(8 44 62 / .7), rgb(3 16 28 / .82));
 }
 body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+[data-theme="dark"] body {
+  background: radial-gradient(70% 36% at 50% 0%, var(--glow), transparent 72%), radial-gradient(rgb(56 225 255 / .09) 1px, transparent 1.4px) 0 0 / 22px 22px, var(--bg);
+  background-attachment: fixed;
+}
 h1, h2, h3 { text-wrap: balance; }
-button, select, [role="button"] { cursor: pointer; }
+h1, h2 { font-family: var(--font-hud); letter-spacing: .02em; }
+button, select, summary, [role="button"] { cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.55; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.8; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.75; }
 /* 16px stops iOS from zooming into fields. */
 @media (max-width: 640px) { input, select, textarea { font-size: 16px !important; } }
-@media (prefers-reduced-motion: no-preference) {
-  .rise { animation: rise 0.28s ease-out both; }
-  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-}
+
+/* Panels carry the HUD corner marks. */
+.hud-panel { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.hud-panel::before, .hud-panel::after { content: ""; position: absolute; width: 14px; height: 14px; pointer-events: none; border: 1px solid var(--accent); }
+.hud-panel::before { top: -1px; left: -1px; border-width: 1px 0 0 1px; border-top-left-radius: 6px; }
+.hud-panel::after { bottom: -1px; right: -1px; border-width: 0 1px 1px 0; border-bottom-right-radius: 6px; }
+.hud-title { display: flex; align-items: center; gap: .55rem; }
+.hud-title::before { content: ""; width: 7px; height: 7px; flex: none; transform: rotate(45deg); border: 1px solid var(--warn); box-shadow: 0 0 7px var(--warn); }
+[data-theme="dark"] .glow { box-shadow: 0 0 16px rgb(56 225 255 / .4); }
+
+/* Hero: the core and the clients floating round it. It is a dark instrument in both themes. */
+.orbit { position: relative; overflow: hidden; border-radius: 12px; border: 1px solid rgb(56 225 255 / .28); color: #e2f8ff;
+  background: radial-gradient(120% 90% at 50% 45%, rgb(6 58 82 / .85), rgb(2 13 23) 62%, #01060d); box-shadow: inset 0 0 44px rgb(56 225 255 / .09); }
+.core .spin { transform-origin: 100px 100px; animation: spin 30s linear infinite; }
+.core .spin.rev { animation-duration: 19s; animation-direction: reverse; }
+.core .pulse { animation: pulse 3.2s ease-in-out infinite; }
+.orb { --o: 56 225 255; position: absolute; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 76px; height: 76px; padding: 4px; border-radius: 999px; text-align: center; color: #eafcff;
+  border: 1px solid rgb(var(--o) / .75); background: radial-gradient(circle at 32% 26%, rgb(var(--o) / .4), rgb(var(--o) / .1) 45%, rgb(1 10 18 / .86) 75%);
+  box-shadow: 0 0 20px rgb(var(--o) / .4), inset 0 0 18px rgb(var(--o) / .28); animation: float 7s ease-in-out infinite; transition: scale .2s, box-shadow .2s; }
+.orb.late { --o: 255 90 116; } .orb.due { --o: 255 182 39; }
+.orb.picked { scale: 1.1; box-shadow: 0 0 0 4px rgb(var(--o) / .2), 0 0 38px rgb(var(--o) / .85); }
+.orb-num { position: absolute; top: -4px; right: -4px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: #ffb627; color: #01060d; font-size: 12px; font-weight: 600; }
+.orb-btn { display: inline-flex; min-height: 46px; align-items: center; justify-content: center; gap: .5rem; padding: 0 1rem; border-radius: 6px; border: 1px solid rgb(56 225 255 / .45); background: rgb(56 225 255 / .09); color: #e2f8ff; font-family: var(--font-hud); font-weight: 500; letter-spacing: .06em; }
+.orb-btn.gold { border-color: #ffb627; background: rgb(255 182 39 / .17); color: #ffe6ad; box-shadow: 0 0 18px rgb(255 182 39 / .32); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: .4; } }
+@keyframes float { 0%, 100% { margin: 0; } 33% { margin: -7px 0 0 3px; } 66% { margin: 4px 0 0 -4px; } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.rise { animation: rise .28s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .rise, .orb, .core * { animation: none !important; } }

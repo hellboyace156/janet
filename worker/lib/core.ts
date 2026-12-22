@@ -174,8 +174,11 @@ export async function ai(env: Env, cfg: Config, opts: { kind: string; system: st
   const data = json<Row | null>(res.text, null);
   const tokens = data?.usageMetadata?.totalTokenCount ?? 0;
   await run(env, "INSERT INTO usage (day, kind, calls, tokens) VALUES (?, ?, 1, ?) ON CONFLICT (day, kind) DO UPDATE SET calls = calls + 1, tokens = tokens + excluded.tokens", day, opts.kind, tokens);
-  if (res.status !== 200)
-    throw new AppError(res.status === 429 ? "Gemini báo hết lượt miễn phí lúc này. Các câu lệnh như nhắc, việc, ghi nhớ vẫn dùng được." : TRANSIENT.has(res.status) ? "Gemini đang quá tải, đã thử vài model đều bận. Nhắn lại sau ít phút; các câu lệnh như nhắc, việc, ghi nhớ vẫn dùng được." : `Gemini lỗi ${res.status}: ${String(data?.error?.message ?? "").slice(0, 200)}`, 502);
+  if (res.status !== 200) {
+    // The owner gets a short, calm sentence; the detail goes to the log for Settings.
+    await logEvent(env, "ai_error", String(res.status), String(data?.error?.message ?? "").slice(0, 200));
+    throw new AppError(TRANSIENT.has(res.status) ? "Đang hơi nghẽn, nhắn lại sau ít phút nhé. Việc, nhắc, còn gì, xong vẫn dùng được." : `AI đang chưa dùng được (lỗi ${res.status}), xem chi tiết trong Cài đặt. Việc, nhắc, còn gì, xong vẫn dùng được.`, 502);
+  }
   const text = (data?.candidates?.[0]?.content?.parts ?? []).filter((p: Row) => !p.thought).map((p: Row) => p.text ?? "").join("");
   if (!text) throw new AppError("Gemini không trả về nội dung.", 502);
   return text;

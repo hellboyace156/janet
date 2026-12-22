@@ -33,8 +33,9 @@ const pendingLine = async (env: Env) => {
 
 export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<string> {
   const now = Date.now(), l = local(now, cfg.tz), end = endOfDay(cfg.tz), tasks = await openTasks(env);
-  const today = tasks.filter((t) => t.due && t.due < end).sort((a, b) => a.priority - b.priority || a.due - b.due);
-  const loose = tasks.filter((t) => !t.due).sort((a, b) => a.priority - b.priority).slice(0, 3);
+  const mine = tasks.filter((t) => t.kind !== "wait"), waiting = tasks.filter((t) => t.kind === "wait");
+  const today = mine.filter((t) => t.due && t.due < end).sort((a, b) => a.priority - b.priority || a.due - b.due);
+  const loose = mine.filter((t) => !t.due).sort((a, b) => a.priority - b.priority).slice(0, 3);
   const parts = [`Chào buổi ${l.h < 11 ? "sáng" : l.h < 13 ? "trưa" : l.h < 18 ? "chiều" : "tối"} ${cfg.owner}.`];
   const acc = await accountFor(env, "calendar");
   if (acc)
@@ -49,6 +50,7 @@ export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<
   if (today.length) parts.push(`Việc hôm nay:\n${today.slice(0, 8).map((t) => taskLine(t, cfg.tz)).join("\n")}`);
   else parts.push("Hôm nay chưa có việc nào có hạn.");
   if (loose.length) parts.push(`Chưa có giờ:\n${loose.map((t) => taskLine(t, cfg.tz)).join("\n")}`);
+  if (waiting.length) parts.push(`Đang chờ người khác:\n${waiting.slice(0, 6).map((t) => taskLine(t, cfg.tz)).join("\n")}`);
   const pend = await pendingLine(env), mails = await mailDigest(env, mark);
   if (pend) parts.push(pend);
   if (mails) parts.push(`Mail mới. ${mails}`);
@@ -63,7 +65,7 @@ export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<
 export async function eveningBrief(env: Env, cfg: Config): Promise<string> {
   const l = local(Date.now(), cfg.tz), start = toUtc(l.y, l.m, l.d, 0, 0, cfg.tz);
   const done = (await one(env, "SELECT COUNT(*) n FROM tasks WHERE status = 'done' AND done_at >= ?", start))!.n;
-  const left = (await openTasks(env)).filter((t) => t.due && t.due < endOfDay(cfg.tz));
+  const left = (await openTasks(env)).filter((t) => t.kind !== "wait" && t.due && t.due < endOfDay(cfg.tz));
   const parts = [`Cuối ngày: xong ${done} việc${left.length ? `, còn ${left.length}` : ""}.`];
   if (left.length) parts.push(`${left.slice(0, 8).map((t) => taskLine(t, cfg.tz)).join("\n")}\nNhắn "dời hết" để chuyển sang 9:00 mai.`);
   const pend = await pendingLine(env), mails = await mailDigest(env);
@@ -176,7 +178,8 @@ export async function tick(env: Env, cfg: Config, only?: string) {
   // A job is due once per mark, but not if its time passed more than 4 hours ago (nobody wants the morning brief at night).
   const at = (hm: string) => { const [h, m] = hm.split(":").map(Number); const t = toUtc(l.y, l.m, l.d, h, m, cfg.tz); return now >= t && now < t + 4 * HOUR; };
   const daily = (name: string, hm: string) => at(hm) && state[name]?.mark !== l.date;
-  const accounts = await all(env, "SELECT * FROM accounts WHERE enabled = 1 ORDER BY last_scan IS NOT NULL, last_scan");
+  // Script-connected accounts have no mail reading, so they are never scanned.
+  const accounts = cfg.mailScan ? await all(env, "SELECT * FROM accounts WHERE enabled = 1 AND id NOT IN (SELECT CAST(substr(key, 15) AS INTEGER) FROM settings WHERE key LIKE 'google_scopes:%' AND value = 'bridge') ORDER BY last_scan IS NOT NULL, last_scan") : [];
   const jobs: { name: string; due: boolean; mark: string; go: () => Promise<unknown> }[] = [
     { name: "morning", due: daily("morning", cfg.morning), mark: l.date, go: async () => notify(env, cfg, await morningBrief(env, cfg)) },
     { name: "evening", due: daily("evening", cfg.evening), mark: l.date, go: async () => notify(env, cfg, await eveningBrief(env, cfg)) },
