@@ -17,6 +17,8 @@ Cần: tài khoản GitHub và Cloudflare. Zalo, Gemini và Google thêm lúc n�
 4. Gửi mã ghép cho bot trên Zalo. Từ đó JANET chỉ nghe lời bạn.
 5. Trả lời 18 câu làm quen.
 
+6. Bật nút cập nhật (một lần): Cloudflare không chép workflow vào repo của bạn. Trong repo vừa tạo, chọn Add file, đặt tên `.github/workflows/update.yml`, dán nội dung của [file này](https://github.com/hellboyace156/janet/blob/main/.github/workflows/update.yml) rồi Commit.
+
 Đăng nhập lần sau: nhắn `đăng nhập` cho JANET trên Zalo và mở link nhận được. Mất Zalo: đổi `SETUP_CODE` trong Cloudflare, trang `/setup` mở lại một lần, dữ liệu vẫn còn.
 
 ### Nối Gmail

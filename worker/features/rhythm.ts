@@ -150,7 +150,7 @@ export async function checkUpdate(env: Env, cfg: Config) {
   const told = await one(env, "SELECT value FROM settings WHERE key = 'update_seen'");
   if (told?.value === v.version) return;
   await run(env, "INSERT INTO settings (key, value) VALUES ('update_seen', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", v.version);
-  await notify(env, cfg, `JANET có bản ${v.version} (đang dùng ${pkg.version}). ${clip(String(v.notes ?? ""), 200)}\nCập nhật: mở repo JANET của bạn trên GitHub, tab Actions, chạy "Update JANET".`);
+  await notify(env, cfg, `JANET có bản ${v.version} (đang dùng ${pkg.version}). ${clip(String(v.notes ?? ""), 200)}\nCập nhật: mở repo JANET của bạn trên GitHub, tab Actions, chạy "Update JANET". Chưa thấy mục đó thì làm bước 6 trong https://github.com/${repo}#readme`);
 }
 
 async function cleanUp(env: Env, cfg: Config) {
