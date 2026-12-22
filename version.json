@@ -1,1 +1,1 @@
-{ "version": "1.0.4", "notes": "Tự đổi model khi Gemini quá tải; hiểu thêm câu hỏi bản tin; gọi Gemini được từ Việt Nam; trang cài đặt chỉ rõ mã nào sai." }
+{ "version": "1.0.5", "notes": "Hiểu câu tạo lịch mà không cần AI; tự đổi model khi Gemini quá tải." }

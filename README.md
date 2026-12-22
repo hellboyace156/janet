@@ -33,7 +33,7 @@ Cần: tài khoản GitHub và Cloudflare. Zalo, Gemini và Google thêm lúc n�
 
 | Nhắn | JANET làm |
 | --- | --- |
-| `nhắc 3h chiều mai gọi khách` | Ghi việc và nhắc trước. Thêm `quan trọng` để nhắc trước 1 ngày và 2 giờ |
+| `nhắc 3h chiều mai gọi khách`, `tạo lịch 10h mai họp` | Ghi việc và nhắc trước. Thêm `quan trọng` để nhắc trước 1 ngày và 2 giờ |
 | `việc`, `xong 4`, `dời 4 9h mai`, `dời hết`, `bỏ việc 4` | Xem và xử lý việc |
 | `ghi nhớ: ... #thẻ`, `hỏi: ...`, `hỏi tất cả: ...`, `quên 12` | Bộ não |
 | `duyệt 7`, `sửa 7: ...`, `bỏ 7` | Trả lời đề xuất |

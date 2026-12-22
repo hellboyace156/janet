@@ -165,6 +165,14 @@ await check("tasks: add, remind once, finish", async () => {
   assert.equal(sent.length, n + 1);
   assert.match(sent.at(-1).text, /Đến giờ: gọi khách/);
   assert.equal(await say("xong"), "Xong: gọi khách.");
+  const before = aiCalls.length;
+  assert.match(await say("tạo lịch 10h sáng mai test lại Janet"), /: test lại Janet, 10:00 ngày mai/);
+  assert.match(await say("lịch thứ 6 3h gọi chị Chiho"), /: gọi chị Chiho, 15:00/);
+  assert.match(await say("đặt giúp anh lịch hẹn 26/12 7:30 thi đấu"), /: thi đấu, 07:30/);
+  assert.equal(aiCalls.length, before);
+  await say("lịch mai có gì không?");
+  assert.equal((await get("/api/today")).tasks.length, 3);
+  for (const t of (await get("/api/today")).tasks) await post(`/api/tasks/${t.id}`, { action: "dropped" });
 });
 await check("clients and brain: stays inside one client, finds without marks", async () => {
   await post("/api/clients", { name: "Quán Sen", aliases: ["Sen"], domains: ["quansen.vn"], priority: 1, tone: "Trang trọng", quote_template: "Hạng mục | Đơn giá", quote_url: "https://docs.google.com/x" });

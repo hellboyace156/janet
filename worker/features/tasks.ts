@@ -1,5 +1,6 @@
 import type { Config } from "../../shared/config.ts";
 import { all, AppError, insert, logEvent, notify, one, run, setSetting, type Env, type Row } from "../lib/core.ts";
+import { addCalendar } from "../lib/google.ts";
 import { clip, norm, redact } from "../lib/text.ts";
 import { DAY, HOUR, inWindow, local, MIN, parseWhen, showTime, toUtc } from "../lib/time.ts";
 import { detectClient, listClients } from "./brain.ts";
@@ -19,7 +20,7 @@ export async function addTask(env: Env, t: { title: string; due?: number | null;
   return id;
 }
 
-export async function addTaskFromText(env: Env, cfg: Config, text: string): Promise<string> {
+export async function addTaskFromText(env: Env, cfg: Config, text: string, calendar = false): Promise<string> {
   const big = /(^|\s)(quan trong|viec lon|su kien lon)(\s|$|[:,])/.test(norm(text)) || text.includes("!!");
   const clean = text.replace(/!!/g, " ").replace(/\s*[,(]?\s*(quan trọng|việc lớn|sự kiện lớn)\)?\s*/giu, " ").trim();
   const when = parseWhen(clean, Date.now(), cfg.tz);
@@ -28,7 +29,15 @@ export async function addTaskFromText(env: Env, cfg: Config, text: string): Prom
   const client = detectClient(await listClients(env), title);
   const id = await addTask(env, { title, due: when?.at ?? null, big, client_id: client?.id });
   if (!when) return `Đã ghi việc ${id}: ${title}. Chưa có giờ; nhắn "dời ${id} 9h mai" để đặt nhắc.`;
-  return `Đã ghi việc ${id}: ${title}, ${showTime(when.at, cfg.tz)}.\nNhắc lần đầu ${showTime(nextReminder(when.at, big, Date.now()), cfg.tz)}.`;
+  let note = "";
+  const acc = calendar ? await one(env, "SELECT id FROM accounts WHERE enabled = 1 ORDER BY id LIMIT 1") : null;
+  if (acc)
+    try {
+      const ev = await addCalendar(env, acc.id, cfg.tz, title, when.at, big);
+      await run(env, "UPDATE tasks SET calendar_id = ? WHERE id = ?", ev.id ?? null, id);
+      note = "\nĐã thêm vào Google Calendar.";
+    } catch { note = "\nChưa thêm được vào Google Calendar."; }
+  return `Đã ghi việc ${id}: ${title}, ${showTime(when.at, cfg.tz)}.\nNhắc lần đầu ${showTime(nextReminder(when.at, big, Date.now()), cfg.tz)}.${note}`;
 }
 
 export async function finishTask(env: Env, id: number, status: "done" | "dropped" = "done") {

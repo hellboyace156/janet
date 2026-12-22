@@ -9,7 +9,7 @@ import { decideLearning, morningBrief } from "./rhythm.ts";
 import { addTaskFromText, finishTask, moveAllToTomorrow, moveTask, openTasks, taskLine } from "./tasks.ts";
 
 export const HELP = `Các câu dùng ngay, không tốn AI:
-nhắc 3h chiều mai gọi khách
+nhắc 3h chiều mai gọi khách · tạo lịch 10h mai họp
 việc · xong 4 · dời 4 9h mai · dời hết · bỏ việc 4
 ghi nhớ: ... · hỏi: ... · quên 12
 duyệt 7 · sửa 7: ... · bỏ 7
@@ -42,7 +42,7 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   if ((arg = after(/^hoi\s*[:\s]\s*/)) !== null && arg) return answer(env, cfg, arg);
   if ((m = /^quen\s+#?(\d+)$/.exec(n))) return `Đã quên hẳn mục "${await forget(env, +m[1])}".`;
 
-  if (/^(xem )?(viec|viec hom nay|danh sach viec|cac viec)$/.test(n)) {
+  if (/^(xem )?(viec|viec hom nay|danh sach viec|cac viec|con gi|con viec gi|lich)\??$/.test(n)) {
     const t = await openTasks(env);
     return t.length ? t.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n") : "Không có việc nào đang mở.";
   }
@@ -67,6 +67,13 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
     if (!w) return "Chưa hiểu giờ mới. Ví dụ: dời 4 9h mai.";
     const t = await moveTask(env, +m[1], w.at);
     return `Đã dời "${t.title}" sang ${showTime(w.at, cfg.tz)}.`;
+  }
+  // "tạo lịch 10h mai họp" makes a reminder (and a calendar event once Google is connected). "lịch mai có gì" stays a question.
+  if ((arg = after(/^(?:(?:tao|dat|len|them|ghi)\s+(?:giup\s+)?(?:(?:toi|minh|anh|chi|em)\s+)?(?:lich|nhac|hen|viec|cong viec)(?:\s+(?:nhac|hen|viec))?|lich|hen)\s*[:\s]\s*/)) !== null && arg) {
+    const w = parseWhen(arg, Date.now(), cfg.tz);
+    const asks = /\?|\b(co gi|gi khong|khong|nao|the nao|bao nhieu)\s*$/.test(n);
+    if (w && w.rest && !asks && !/^(co|co gi|gi)$/.test(norm(w.rest))) return addTaskFromText(env, cfg, arg, true);
+    if (/^lich (hom nay|nay)/.test(n)) return morningBrief(env, cfg, false);
   }
   if ((arg = after(/^(nhac|them viec|viec)\s*(?:viec\s+)?(?:(?:toi|minh|anh|chi|em|giup)\s+)*[:\s]?\s*/)) !== null && arg) return addTaskFromText(env, cfg, arg);
 
