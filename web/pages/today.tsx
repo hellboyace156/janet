@@ -168,10 +168,10 @@ const Core = () => (
   </svg>
 );
 
+type Group = { id: number | null; name: string };
 const SPOTS = [[14, 22], [86, 20], [10, 66], [90, 64], [27, 88], [73, 88]];
 
-function Hero({ s, mine, events, start }: { s: State; mine: any[]; events: number; start: (picked: (number | null)[]) => void }) {
-  const [picked, set] = useState<(number | null)[]>([]);
+function Hero({ s, mine, events, start, open }: { s: State; mine: any[]; events: number; start: () => void; open: (g: Group) => void }) {
   const now = Date.now(), end = startOfDay() + DAY, h = new Date().getHours();
   const late = mine.filter((t) => t.due && t.due < now).length, today = mine.filter((t) => t.due && t.due >= now && t.due < end).length;
   const groups = new Map<number | null, { id: number | null; name: string; n: number; rank: number }>();
@@ -192,11 +192,9 @@ function Hero({ s, mine, events, start }: { s: State; mine: any[]; events: numbe
       <div className="relative mx-auto h-64 max-w-lg sm:h-72">
         <button type="button" onClick={() => go("/chat")} aria-label="Nói chuyện với JANET" className="absolute left-1/2 top-1/2 h-40 w-40 -translate-x-1/2 -translate-y-1/2 rounded-full sm:h-48 sm:w-48"><Core /></button>
         {orbs.map((g, i) => {
-          const at = picked.indexOf(g.id);
           return (
-            <button key={String(g.id)} type="button" aria-pressed={at >= 0} onClick={() => set((x) => (at >= 0 ? x.filter((v) => v !== g.id) : [...x, g.id]))}
-              className={`orb ${g.rank === 2 ? "late" : g.rank === 1 ? "due" : ""} ${at >= 0 ? "picked" : ""}`} style={{ left: `clamp(46px, ${SPOTS[i][0]}%, calc(100% - 46px))`, top: `${SPOTS[i][1]}%`, animationDelay: `${-i * 1.1}s` }}>
-              {at >= 0 && <span className="orb-num">{at + 1}</span>}
+            <button key={String(g.id)} type="button" aria-haspopup="dialog" aria-label={`${g.name}: ${g.n} việc`} onClick={() => open({ id: g.id, name: g.name })}
+              className={`orb ${g.rank === 2 ? "late" : g.rank === 1 ? "due" : ""}`} style={{ left: `clamp(46px, ${SPOTS[i][0]}%, calc(100% - 46px))`, top: `${SPOTS[i][1]}%`, animationDelay: `${-i * 1.1}s` }}>
               <span className="line-clamp-2 text-xs font-medium leading-tight">{g.name}</span>
               <span className="text-[11px] opacity-80">{g.n} việc</span>
             </button>
@@ -206,8 +204,8 @@ function Hero({ s, mine, events, start }: { s: State; mine: any[]; events: numbe
       <div className="space-y-2 px-4 pb-4 text-center">
         {mine.length ? (
           <>
-            <button type="button" className="orb-btn gold w-full max-w-sm" onClick={() => start(picked)}>{picked.length ? `Bắt đầu · ${picked.length} khách` : "Làm từng việc"}</button>
-            {first && !picked.length && <p className="truncate text-sm text-[#93bccb]">Nên bắt đầu: {first.title}</p>}
+            <button type="button" className="orb-btn gold w-full max-w-sm" onClick={start}>Làm từng việc</button>
+            {first && <p className="truncate text-sm text-[#93bccb]">Nên bắt đầu: {first.title}</p>}
           </>
         ) : <p className="text-sm text-[#93bccb]">Không còn việc nào đang mở.</p>}
       </div>
@@ -266,6 +264,7 @@ export function Today({ s }: { s: State }) {
   const agenda = useQuery({ queryKey: ["agenda"], queryFn: () => api("/agenda"), refetchInterval: 300_000 });
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => api<any[]>("/clients") });
   const act = useAct(), actions = useTaskActions();
+  const [group, setGroup] = useState<Group | null>(null);
   const [focus, setFocus] = useState<any[] | null>(null), [edit, setEdit] = useState<any>(null), [snooze, setSnooze] = useState<any>(null), [event, setEvent] = useState<any>(undefined);
   if (q.error) return <Fail error={q.error} />;
   if (!q.data) return <Loading />;
@@ -281,16 +280,18 @@ export function Today({ s }: { s: State }) {
   const later = mine.filter((t: any) => t.due && t.due >= end);
   const row = (t: any) => <Task key={t.id} t={t} now={now} open={() => setEdit(t)} snooze={() => setSnooze(t)} />;
   const asks = mine.find((t: any) => t.kind !== "event" && t.due && t.due < now - HOUR);
-  const start = (picked: (number | null)[]) => {
-    const pool = mine.filter((t: any) => t.kind !== "event" && (!t.due || t.due < end));
-    const list = picked.length ? picked.flatMap((c) => pool.filter((t: any) => t.client_id === c)) : [...pool].sort((a: any, b: any) => (a.due ?? Infinity) - (b.due ?? Infinity) || a.priority - b.priority);
-    setFocus(list.length ? list : mine.filter((t: any) => !picked.length || picked.includes(t.client_id)));
+  const start = (only?: Group) => {
+    const all = only ? mine.filter((t: any) => t.client_id === only.id) : mine;
+    const pool = all.filter((t: any) => t.kind !== "event" && (!t.due || t.due < end));
+    setGroup(null);
+    setFocus(pool.length ? [...pool].sort((a: any, b: any) => (a.due ?? Infinity) - (b.due ?? Infinity) || a.priority - b.priority) : all);
   };
+  const inGroup = group ? mine.filter((t: any) => t.client_id === group.id) : [];
   if (focus) return <Focus queue={focus} close={() => setFocus(null)} />;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_23rem]">
       <div className="min-w-0 space-y-4 lg:order-1">
-        <Hero s={s} mine={mine} events={events.length} start={start} />
+        <Hero s={s} mine={mine} events={events.length} start={() => start()} open={setGroup} />
         {!s.paired && <p className="rounded-lg bg-warn-tint px-4 py-3 text-sm text-warn">Chưa ghép Zalo nên chưa nhắc được trên điện thoại. <Go to="/settings" className="font-semibold underline">Ghép trong Cài đặt</Go></p>}
         {agenda.data && !connected && <p className="rounded-lg bg-tint px-4 py-3 text-sm">Nối Google để thấy, tạo, sửa và xoá lịch. <Go to="/settings" className="font-semibold text-accent underline">Nối trong Cài đặt</Go></p>}
         {asks && (
@@ -333,7 +334,7 @@ export function Today({ s }: { s: State }) {
           ) : <p className="text-sm text-muted">{connected ? "Hôm nay không có lịch." : "Chưa nối Google Calendar."}</p>}
         </Panel>
         <Panel title="Đang chờ người khác">
-          {waiting.length ? <ul className="divide-y divide-line">{waiting.map(row)}</ul> : <p className="text-sm text-muted">Gõ "chờ Nova gửi ảnh, thứ 6" để JANET theo dõi và nhắc.</p>}
+          {waiting.length ? <ul className="divide-y divide-line">{waiting.map(row)}</ul> : <p className="text-sm text-muted">Gõ "chờ [ai] gửi [gì], thứ 6" để JANET theo dõi và nhắc.</p>}
         </Panel>
         {(!!d.proposals.filter((p: any) => p.status === "pending").length || !!d.learnings.length) && (
           <Panel title="Chờ bạn duyệt">
@@ -350,6 +351,12 @@ export function Today({ s }: { s: State }) {
           </Panel>
         )}
       </div>
+      {group && (
+        <Sheet title={`${group.name} · ${inGroup.length} việc`} close={() => setGroup(null)}>
+          {inGroup.length ? <ul className="max-h-[55dvh] divide-y divide-line overflow-y-auto">{inGroup.map(row)}</ul> : <p className="text-sm text-muted">Đã xong hết việc.</p>}
+          {!!inGroup.length && <Button kind="main" className="w-full" onClick={() => start(group)}>Làm từng việc</Button>}
+        </Sheet>
+      )}
       {edit && <TaskSheet t={edit} clients={clients.data ?? []} close={() => setEdit(null)} />}
       {snooze && <Snooze t={snooze} move={actions.move} close={() => setSnooze(null)} />}
       {event !== undefined && <EventSheet e={event} close={() => setEvent(undefined)} />}

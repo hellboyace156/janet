@@ -119,7 +119,7 @@ export function parseWhen(input: string, now: number, tz: string): When | null {
   }
 
   let h = 9, mi = 0, hasTime = false;
-  const clock = /(?:\bluc\s+)?\b(\d{1,2})\s*(?:h|:|g(?=\d|\b)|gio\b)\s*(\d{2})?(?:\s*(sang|trua|chieu|toi|dem)\b(\s+nay\b)?)?/.exec(n);
+  const clock = /(?:\bluc\s+)?\b(\d{1,2})\s*(?:h|:|g(?=\d|\b)|gio\b)\s*(\d{2}(?![\/.-]\d))?(?:\s*(sang|trua|chieu|toi|dem)\b(\s+nay\b)?)?/.exec(n);
   if (clock && +clock[1] <= 24 && +(clock[2] ?? 0) < 60) {
     h = +clock[1]; mi = +(clock[2] ?? 0); hasTime = true;
     if (clock[4]) hasDate = true;

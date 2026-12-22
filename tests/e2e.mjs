@@ -177,19 +177,19 @@ await check("profile facts can be edited and deleted; guessing can be turned off
   assert.equal((await call("/api/config", { retentionDays: 1 })).status, 400);
 });
 await check("tasks: add, remind once, finish", async () => {
-  assert.match(await say("nhắc 3h chiều mai gọi khách"), /Đã ghi nhắc 1: gọi khách, 15:00 ngày mai/);
+  assert.match(await say("nhắc 3h chiều mai gọi khách"), /Đã ghi nhắc\n\n\[1\] 15:00 ngày mai - Gọi khách/);
   await sql("UPDATE tasks SET due = " + (Date.now() - 1000) + ", next_remind = " + (Date.now() - 1000));
   const n = sent.length;
   await Promise.all([call("/hook/test/none", {}), call("/hook/test/none", {})]);
   assert.equal(sent.length, n + 1);
-  assert.match(sent.at(-1).text, /Đến giờ: gọi khách/);
+  assert.match(sent.at(-1).text, /ĐẾN GIỜ\n\n\[1\] .* - Gọi khách/);
   assert.equal(await say("xong"), "Xong: gọi khách.");
   const before = aiCalls.length;
-  assert.match(await say("tạo lịch 10h sáng mai test lại Janet"), /: test lại Janet, 10:00 ngày mai/);
-  assert.match(await say("lịch thứ 6 3h gọi chị Chiho"), /: gọi chị Chiho, 15:00/);
-  assert.match(await say("đặt giúp anh lịch hẹn 26/12 7:30 thi đấu"), /: thi đấu, 07:30/);
+  assert.match(await say("tạo lịch 10h sáng mai test lại Janet"), /10:00 ngày mai - Test lại Janet/);
+  assert.match(await say("lịch thứ 6 3h gọi chị Chiho"), /15:00 .* - Gọi chị Chiho/);
+  assert.match(await say("đặt giúp anh lịch hẹn 26/12 7:30 thi đấu"), /07:30 .* - Thi đấu/);
   assert.equal(aiCalls.length, before);
-  assert.match(await say("lịch mai có gì không?"), /1 việc\.\n.*test lại Janet/);
+  assert.match(await say("lịch mai có gì không?"), /1 việc\.\n\n.*Test lại Janet/);
   assert.match(await say("Check lịch xem có việc gì"), /3 việc/);
   assert.equal(aiCalls.length, before);
   assert.equal((await get("/api/today")).tasks.length, 3);
@@ -415,7 +415,7 @@ await check("events and reminders are told apart; calendar follows moves, delete
   assert.match(await say("họp Nova 10h sáng mai"), /hơi nghẽn|Dạ vâng/);
   assert.match(await say("nhắc họp Nova 10h sáng mai"), /Đã ghi nhắc/);
   assert.equal(script.events.length, 0);
-  assert.match(await say("tạo lịch 14h mai họp Nova"), /Đã ghi lịch \d+: họp Nova[\s\S]*Google Calendar/);
+  assert.match(await say("tạo lịch 14h mai họp Nova"), /Đã ghi lịch\n\n\[\d+\] .* - Họp Nova[\s\S]*Google Calendar/);
   assert.equal(script.events.length, 1);
   assert.match(await say("việc 15h mai gửi báo cáo Nova"), /Đã ghi việc|Đã ghi nhắc/);
   assert.equal(script.events.length, 1);
@@ -435,13 +435,20 @@ await check("waiting on others, questions are not tasks, undo", async () => {
   assert.match(await say("chờ Nova gửi ảnh, thứ 6"), /Đã ghi việc đang chờ/);
   const w = (await get("/api/today")).tasks.find((t) => t.kind === "wait");
   assert.equal(w.waiting_on, "Nova");
-  assert.match(await say("còn gì"), /Đang chờ:\n\d+\. Chờ Nova/);
+  assert.match(await say("còn gì"), /ĐANG CHỜ \(1\)\n\n\[\d+\] .* - Chờ: Nova/);
   const n = (await get("/api/today")).tasks.length;
   await say("việc này làm sao?");
   assert.equal((await get("/api/today")).tasks.length, n);
-  assert.match(await say(`xong ${w.id}`), /Xong/);
+  const no = /\[(\d+)\] .* - Chờ: Nova/.exec(await say("còn gì"))[1];
+  assert.match(await say(`xong ${no}`), /Xong: Nova/);
+  assert.match(await say("xong 99"), /Không có việc số 99/);
   assert.match(await say("hoàn tác"), /Đã hoàn tác/);
   assert.equal((await get("/api/today")).tasks.length, n);
+});
+await check("numbers start again each day and \"xoá 1\" drops the task", async () => {
+  await sql(`UPDATE settings SET value = '{"date":"2000-1-1","ids":[9001,9002,9003]}' WHERE key = 'slots'`);
+  assert.match(await say("nhắc 9h mai gửi hoá đơn"), /\[1\] 09:00 ngày mai - Gửi hoá đơn/);
+  assert.match(await say("xoá 1"), /Đã bỏ việc: gửi hoá đơn/);
 });
 await check("web: edit a task, make and delete an event, report and health", async () => {
   const t = (await get("/api/today")).tasks[0];

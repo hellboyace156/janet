@@ -88,3 +88,9 @@ test("renewal details", () => {
   assert.deepEqual(renewalFlags("Your plan will auto-renew"), { auto: true, needsAction: false });
   assert.deepEqual(renewalFlags("Payment failed. Auto-renew is on"), { auto: false, needsAction: true });
 });
+
+test("a date right after the hour is not read as minutes", () => {
+  const w = parseWhen("10h 25/12 gọi khách", Date.UTC(2026, 11, 22, 3), "Asia/Ho_Chi_Minh")!;
+  assert.equal(new Date(w.at).toISOString(), "2026-12-25T03:00:00.000Z");
+  assert.equal(w.rest, "gọi khách");
+});

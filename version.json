@@ -1,4 +1,1 @@
-{
-  "version": "1.2.0",
-  "notes": "Giao diện HUD mới, một màn Hôm nay, nối Google qua Apps Script, tạo/sửa/xoá lịch, việc đang chờ, Báo cáo, theo dõi kết nối. Quét mail tắt mặc định."
-}
+{ "version": "1.3.0", "notes": "Bấm khách để xem việc, tin trả lời dễ đọc và có nút, số thứ tự bắt đầu lại mỗi ngày." }

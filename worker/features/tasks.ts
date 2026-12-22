@@ -75,9 +75,11 @@ export async function addTaskFromText(env: Env, cfg: Config, text: string, opts:
   const client = detectClient(await listClients(env), title);
   const id = await addTask(env, { title, due: when?.at ?? null, big, client_id: client?.id, kind, waiting_on: opts.waiting_on });
   const word = kind === "wait" ? "việc đang chờ" : kind === "event" ? "lịch" : kind === "remind" ? "nhắc" : "việc";
-  if (!when) return `Đã ghi ${word} ${id}: ${title}. Chưa có giờ; nhắn "dời ${id} 9h mai" để đặt nhắc.`;
+  const [no] = await numberTasks(env, cfg, [id]);
+  const line = taskLine({ id, title, kind, due: when?.at ?? null, waiting_on: opts.waiting_on, client: client?.name }, no, cfg.tz);
+  if (!when) return `Đã ghi ${word}\n\n${line}\n\nNhắn "dời ${no} 9h mai" để đặt nhắc.`;
   const note = kind === "event" || opts.calendar ? await toCalendar(env, cfg, id, title, when.at, big) : "";
-  return `Đã ghi ${word} ${id}: ${title}, ${showTime(when.at, cfg.tz)}.\nNhắc lần đầu ${showTime(nextReminder(when.at, big, Date.now()), cfg.tz)}.${note}`;
+  return `Đã ghi ${word}\n\n${line}\n\nNhắc lần đầu: ${listTime(nextReminder(when.at, big, Date.now()), cfg.tz)}.${note}`;
 }
 
 // ---- one step of undo for the last change
@@ -144,7 +146,75 @@ export async function updateTask(env: Env, cfg: Config, id: number, p: TaskPatch
 export const openTasks = (env: Env) =>
   all(env, "SELECT t.*, c.name client, COALESCE(c.priority, 3) priority FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.status = 'open' ORDER BY t.due IS NULL, t.due, priority LIMIT 100");
 
-export const taskLine = (t: Row, tz: string) => `${t.id}. ${t.kind === "wait" ? `Chờ${t.waiting_on ? ` ${t.waiting_on}` : ""}: ` : ""}${t.title}${t.client ? ` · ${t.client}` : ""}${t.due ? ` · ${showTime(t.due, tz)}${t.due < Date.now() ? " (trễ)" : ""}` : ""}`;
+// ---- numbers the owner types. They start again every day, so they stay small.
+interface Slots { date: string; ids: number[] }
+const slots = async (env: Env) => json<Slots>(await getSetting(env, "slots"), { date: "", ids: [] });
+
+/** Called before a whole list is written, so it reads 1, 2, 3 from the top. */
+export const freshNumbers = (env: Env, cfg: Config) => setSetting(env, "slots", JSON.stringify({ date: local(Date.now(), cfg.tz).date, ids: [] }));
+
+/** Between lists a task keeps its number. A new day also starts again at 1. */
+export async function numberTasks(env: Env, cfg: Config, ids: number[]): Promise<number[]> {
+  const today = local(Date.now(), cfg.tz).date, kept = await slots(env);
+  const list = kept.date === today ? [...kept.ids] : [];
+  const numbers = ids.map((id) => (list.includes(id) ? list.indexOf(id) : list.push(id) - 1) + 1);
+  if (kept.date !== today || list.length !== kept.ids.length) await setSetting(env, "slots", JSON.stringify({ date: today, ids: list }));
+  return numbers;
+}
+
+/** Until a new day shows its first list, yesterday's numbers still answer the last message. */
+export async function taskByNumber(env: Env, n: number): Promise<number> {
+  const id = (await slots(env)).ids[n - 1];
+  if (!id) throw new AppError(`Không có việc số ${n}. Nhắn "còn gì" để xem danh sách.`, 404);
+  return id;
+}
+
+export const listTime = (ts: number, tz: string, now = Date.now()) => {
+  const a = local(ts, tz), b = local(now, tz);
+  const days = Math.round((Date.UTC(a.y, a.m - 1, a.d) - Date.UTC(b.y, b.m - 1, b.d)) / DAY);
+  const two = (x: number) => String(x).padStart(2, "0");
+  return `${a.hm} ${days === 0 ? "hôm nay" : days === 1 ? "ngày mai" : days === -1 ? "hôm qua" : `${two(a.d)}/${two(a.m)}/${a.y}`}`;
+};
+
+const capital = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+const taskName = (t: Row) => {
+  if (t.kind !== "wait") return capital(t.title);
+  const named = t.waiting_on && !norm(t.title).startsWith(norm(t.waiting_on));
+  return `Chờ${named ? ` ${t.waiting_on}` : ""}: ${t.title}`;
+};
+/** "[1] 19:30 hôm nay - Gọi khách". The web chat reads this shape to draw its buttons. */
+export const taskLine = (t: Row, n: number, tz: string) =>
+  `[${n}] ${t.due ? listTime(t.due, tz) : "Chưa có giờ"} - ${taskName(t)}${t.client && !norm(t.title).includes(norm(t.client)) ? ` · ${t.client}` : ""}${t.due && t.due < Date.now() ? " (trễ)" : ""}`;
+
+export async function taskList(env: Env, cfg: Config, tasks: Row[]) {
+  const numbers = await numberTasks(env, cfg, tasks.map((t) => t.id));
+  return tasks.map((t, i) => taskLine(t, numbers[i], cfg.tz)).join("\n\n");
+}
+
+export const replyHint = (n: number) => `Trả lời: xong ${n} · dời ${n} 9h mai · xoá ${n}`;
+
+/** Sections in the order they need attention, numbered top to bottom. */
+export async function overview(env: Env, cfg: Config, tasks: Row[]) {
+  const now = Date.now(), end = endOfDay(cfg.tz), mine = tasks.filter((t) => t.kind !== "wait");
+  const groups = [
+    { name: "TRỄ", items: mine.filter((t) => t.due && t.due < now) },
+    { name: "HÔM NAY", items: mine.filter((t) => t.due && t.due >= now && t.due < end) },
+    { name: "SẮP TỚI", items: mine.filter((t) => t.due && t.due >= end) },
+    { name: "CHƯA CÓ GIỜ", items: mine.filter((t) => !t.due) },
+    { name: "ĐANG CHỜ", items: tasks.filter((t) => t.kind === "wait") },
+  ].filter((g) => g.items.length);
+  await freshNumbers(env, cfg);
+  let room = 20;
+  const parts: string[] = [];
+  for (const g of groups) {
+    const shown = g.items.slice(0, Math.max(room, 0));
+    room -= shown.length;
+    if (shown.length) parts.push(`${g.name} (${g.items.length})\n\n${await taskList(env, cfg, shown)}`);
+  }
+  const first = groups[0]?.items[0];
+  if (first) parts.push(replyHint((await numberTasks(env, cfg, [first.id]))[0]));
+  return parts.join("\n\n");
+}
 
 export const endOfDay = (tz: string, now = Date.now()) => {
   const l = local(now, tz);
@@ -178,8 +248,8 @@ export async function runReminders(env: Env, cfg: Config) {
     const claim = await run(env, "UPDATE tasks SET nudges = ?, next_remind = ? WHERE id = ? AND next_remind = ?", nudges, next, t.id, t.next_remind);
     if (!claim.meta.changes) continue;
     await setSetting(env, "last_task", String(t.id));
-    const who = t.kind === "wait" ? `Đang chờ${t.waiting_on ? ` ${t.waiting_on}` : ""}: ` : "";
-    const head = !atDue ? `Sắp tới: ${who}${t.title}, ${showTime(t.due, cfg.tz)}.` : who ? `${who}${t.title}. Đã có chưa ${cfg.you}?` : nudges === 1 ? `Đến giờ: ${t.title}.` : nudges === 2 ? `${cfg.me} nhắc lại: ${t.title}. Việc này xong chưa ${cfg.you}?` : `Việc này vẫn đang treo: ${t.title}. Làm tiếp, dời hay bỏ?`;
-    await notify(env, cfg, `${head[0].toUpperCase()}${head.slice(1)}\nTrả lời: xong ${t.id} · dời ${t.id} 3h chiều · bỏ việc ${t.id}`, { urgent: first });
+    const head = !atDue ? "SẮP TỚI" : t.kind === "wait" ? "ĐANG CHỜ" : nudges === 1 ? "ĐẾN GIỜ" : nudges === 2 ? "NHẮC LẠI" : "VẪN CÒN TREO";
+    const [no] = await numberTasks(env, cfg, [t.id]);
+    await notify(env, cfg, `${head}\n\n${taskLine(t, no, cfg.tz)}\n\n${replyHint(no)}`, { urgent: first });
   }
 }

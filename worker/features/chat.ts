@@ -8,7 +8,7 @@ import { approve, dismiss, edit, latestPending } from "./proposals.ts";
 import { decideLearning, morningBrief } from "./rhythm.ts";
 import { accountFor, calendarEvents, driveSearch, updateCalendar } from "../lib/google.ts";
 import { makeWork } from "./work.ts";
-import { addTaskFromText, finishTask, moveAllToTomorrow, moveTask, openTasks, removeEvent, taskLine, undo, updateTask } from "./tasks.ts";
+import { addTaskFromText, finishTask, moveAllToTomorrow, moveTask, openTasks, removeEvent, freshNumbers, numberTasks, overview, taskByNumber, taskLine, taskList, undo, updateTask } from "./tasks.ts";
 
 export const HELP = `Làm giúp:
 soạn mail xin lịch họp khách Nova · soạn 3 bài đăng về menu mới
@@ -17,8 +17,8 @@ tìm file báo giá
 Các câu dùng ngay, không tốn AI:
 nhắc 3h chiều mai gọi khách · tạo lịch 10h mai họp
 chờ Nova gửi ảnh, thứ 6
-còn gì · xong 4 · dời 4 9h mai · sửa việc 4: tên mới
-dời hết · bỏ việc 4 · hoàn tác
+còn gì · xong 1 · dời 1 9h mai · xoá 1
+sửa việc 1: tên mới · dời hết · hoàn tác
 xoá lịch họp Nova · đổi lịch họp Nova sang 3h mai
 ghi nhớ: ... · hỏi: ... · quên 12
 duyệt 7 · sửa 7: ... · bỏ 7
@@ -88,7 +88,8 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   if (/^(hoan tac|undo)$/.test(n)) return undo(env, cfg);
   if ((m = /^(?:xoa|huy)\s+lich\s+(.+)$/.exec(n))) {
     const words = text.slice(text.length - m[1].length);
-    const task = /^\d+$/.test(m[1]) ? (await openTasks(env)).find((t) => t.id === +m![1]) : null;
+    const no = /^\d+$/.test(m[1]) ? +m[1] : 0, id = no ? await taskByNumber(env, no) : 0;
+    const task = no ? (await openTasks(env)).find((t) => t.id === id) : null;
     if (/^\d+$/.test(m[1])) return task?.calendar_id ? askDelete(env, { event: task.calendar_id, title: task.title, task: task.id }) : "Việc này không có lịch trên Google. Nhắn \"bỏ việc " + m[1] + "\" để bỏ.";
     const { list } = await upcoming(env, cfg, words);
     return list.length === 1 ? askDelete(env, { event: list[0].id, title: eventLine(list[0], cfg.tz) }) : pickOne(list, cfg.tz);
@@ -104,7 +105,7 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
     return w ? `Đã dời lịch "${list[0].summary}" sang ${showTime(w.at, cfg.tz)}.` : `Đã đổi tên lịch thành "${target}".`;
   }
   if ((m = /^sua\s+(?:viec|nhac)\s+(\d+)\s*[:\s]\s*/.exec(n))) {
-    const note = await updateTask(env, cfg, +m[1], { title: text.slice(m[0].length) });
+    const note = await updateTask(env, cfg, await taskByNumber(env, +m[1]), { title: text.slice(m[0].length) });
     return `Đã đổi tên việc ${m[1]}.${note}`;
   }
   // "chờ Nova gửi ảnh, thứ 6": something another person owes, told apart from "dời" by its marks.
@@ -113,10 +114,8 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
     return addTaskFromText(env, cfg, m[1], { kind: "wait", waiting_on: who });
   }
   if (/^(xem )?(viec|viec hom nay|danh sach viec|cac viec|con gi|con viec gi|con viec gi khong|lich)\??$/.test(n)) {
-    const t = await openTasks(env), mine = t.filter((x) => x.kind !== "wait"), waiting = t.filter((x) => x.kind === "wait");
-    if (!t.length) return "Không có việc nào đang mở.";
-    const lines = (list: typeof t, max: number) => list.slice(0, max).map((x) => taskLine(x, cfg.tz)).join("\n");
-    return [lines(mine, 15), waiting.length ? `Đang chờ:\n${lines(waiting, 8)}` : ""].filter(Boolean).join("\n\n");
+    const t = await openTasks(env);
+    return t.length ? overview(env, cfg, t) : "Không có việc nào đang mở.";
   }
   if ((arg = after(/^tim\s+(?:giup\s+)?(?:(?:toi|minh|anh|chi|em)\s+)?(?:file|tai lieu)\s*[:\s]\s*/)) !== null && arg) {
     const acc = await accountFor(env, "drive");
@@ -134,6 +133,7 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
     const w = parseWhen(text, Date.now(), cfg.tz), t = await openTasks(env);
     const same = w && !w.hasTime ? t.filter((x) => x.due && local(x.due, cfg.tz).date === local(w.at, cfg.tz).date) : t;
     const head = w && !w.hasTime ? showDate(w.at, cfg.tz) + ": " : "";
+    await freshNumbers(env, cfg);
     let events = "";
     const acc = await accountFor(env, "calendar");
     if (acc)
@@ -143,22 +143,22 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
         const list = await calendarEvents(env, acc, from, from + (w && !w.hasTime ? DAY : 7 * DAY));
         if (list.length) events = `\nTrên Google Calendar:\n${list.slice(0, 10).map((e) => `${e.start?.dateTime ? showTime(Date.parse(e.start.dateTime), cfg.tz) : e.start?.date} ${clip(redact(e.summary ?? "Bận"), 80)}`).join("\n")}`;
       } catch { events = "\nChưa đọc được Google Calendar."; }
-    return (same.length ? `${head}${same.length} việc.\n${same.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n")}` : `${head}chưa có việc nào trong sổ của ${cfg.me}.`) + events;
+    return (same.length ? `${head}${same.length} việc.\n\n${await taskList(env, cfg, same.slice(0, 15))}` : `${head}chưa có việc nào trong sổ của ${cfg.me}.`) + events;
   }
   if (/^doi (het|tat ca)$/.test(n)) {
     const c = await moveAllToTomorrow(env, cfg);
     return c ? `Đã dời ${c} việc sang 9:00 mai.` : "Không có việc nào cần dời.";
   }
-  if ((m = /^(?:bo|xoa)\s+(?:viec|nhac)\s+(\d+)$/.exec(n))) {
-    const t = await finishTask(env, +m[1], "dropped");
+  if ((m = /^(?:xoa(?:\s+(?:viec|nhac))?|bo\s+(?:viec|nhac))\s+(\d+)$/.exec(n))) {
+    const t = await finishTask(env, await taskByNumber(env, +m[1]), "dropped");
     return t.calendar_id ? `Đã bỏ việc: ${t.title}.\n${await askDelete(env, { event: t.calendar_id, title: t.title })}` : `Đã bỏ việc: ${t.title}. Nhắn "hoàn tác" nếu nhầm.`;
   }
   if ((m = /^(xong|done)(?:\s+(?:viec\s+)?(\d+))?$/.exec(n))) {
-    let id = m[2] ? +m[2] : Number(await getSetting(env, "last_task"));
+    let id = m[2] ? await taskByNumber(env, +m[2]) : Number(await getSetting(env, "last_task"));
     if (!m[2]) {
       const open = await openTasks(env);
       if (!open.some((t) => t.id === id)) {
-        if (open.length !== 1) return open.length ? `Việc nào xong?\n${open.slice(0, 8).map((t) => taskLine(t, cfg.tz)).join("\n")}` : "Không có việc nào đang mở.";
+        if (open.length !== 1) return open.length ? (await freshNumbers(env, cfg), `Việc nào xong?\n\n${await taskList(env, cfg, open.slice(0, 8))}`) : "Không có việc nào đang mở.";
         id = open[0].id;
       }
     }
@@ -167,7 +167,7 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   if ((m = /^doi\s+(?:viec\s+)?(\d+)\s+/.exec(n))) {
     const w = parseWhen(text.slice(m[0].length), Date.now(), cfg.tz);
     if (!w) return "Chưa hiểu giờ mới. Ví dụ: dời 4 9h mai.";
-    const t = await moveTask(env, cfg, +m[1], w.at);
+    const t = await moveTask(env, cfg, await taskByNumber(env, +m[1]), w.at);
     return `Đã dời "${t.title}" sang ${showTime(w.at, cfg.tz)}.${t.note}`;
   }
   // "tạo lịch 10h mai họp" makes a reminder (and a calendar event once Google is connected). "lịch mai có gì" stays a question.
@@ -198,11 +198,11 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   const { nodes } = await search(env, text, { clientId: client?.id ?? null }, 4);
   // Past error messages are left out, or the AI repeats a problem that is already solved.
   const talk = (await all(env, "SELECT role, text FROM chat WHERE role = 'owner' OR text NOT LIKE 'Gemini %' ORDER BY id DESC LIMIT 7")).reverse();
-  const tasks = (await openTasks(env)).slice(0, 20);
+  const tasks = (await openTasks(env)).slice(0, 20), numbers = await numberTasks(env, cfg, tasks.map((t) => t.id));
   const got = await aiJson<{ reply?: string; do?: string; text?: string; id?: number; who?: string }>(env, cfg, {
     kind: "trò chuyện", system: await persona(env, cfg), max: 1500,
     prompt: `${nodes.length ? asData("ghi_chu", contextPack(nodes, 2000)) : ""}
-${asData("viec_dang_mo", tasks.map((t) => taskLine(t, cfg.tz)).join("\n") || "(không có việc nào)")}
+${asData("viec_dang_mo", tasks.map((t, i) => taskLine(t, numbers[i], cfg.tz)).join("\n") || "(không có việc nào)")}
 Thẻ <viec_dang_mo> là toàn bộ lịch và việc có thật. Hội thoại cũ không chứng minh một lịch đã được tạo. Không nói có lịch hay việc nào ngoài thẻ đó.
 ${asData("hoi_thoai_truoc", talk.map((t) => `${t.role === "owner" ? "Chủ nhân" : "JANET"}: ${clip(t.text, 300)}`).join("\n"))}
 Bây giờ là ${showTime(Date.now(), cfg.tz)}.
@@ -211,7 +211,7 @@ Trả về JSON {"reply":"câu trả lời","do":"none|task|event|wait|note|done
 task: nhờ nhắc hoặc giao việc, text là "giờ + việc". event: cuộc hẹn, họp, sự kiện cần giữ giờ, text là "giờ + tên". wait: chờ người khác, who là người đó, text là "việc + giờ nhắc nếu có". note: nhờ ghi nhớ.
 done, move, delete: chỉ khi chủ nhân nói rõ về một việc trong thẻ, id là số của việc đó; move thì text là giờ mới. Không chắc việc nào thì dùng "none" và hỏi lại.`,
   });
-  const target = tasks.find((t) => t.id === Number(got.id));
+  const target = tasks[numbers.indexOf(Number(got.id))];
   if (got.do === "task" && got.text) return addTaskFromText(env, cfg, got.text);
   if (got.do === "event" && got.text) return addTaskFromText(env, cfg, got.text, { kind: "event" });
   if (got.do === "wait" && got.text) return addTaskFromText(env, cfg, got.text, { kind: "wait", waiting_on: got.who });

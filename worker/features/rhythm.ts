@@ -6,7 +6,7 @@ import { accountFor, calendarEvents } from "../lib/google.ts";
 import { clip, json, redact } from "../lib/text.ts";
 import { DAY, HOUR, local, MIN, showDate, toUtc } from "../lib/time.ts";
 import { discoverStep, findFollowups, scanAccount, scanDue, showMoney } from "./mail.ts";
-import { endOfDay, openTasks, runReminders, taskLine } from "./tasks.ts";
+import { endOfDay, openTasks, runReminders, freshNumbers, taskList } from "./tasks.ts";
 
 /** Free stretches of 45 minutes or more between 9:00 and 18:00. */
 export function freeSlots(busy: [number, number][], from: number, to: number): [number, number][] {
@@ -36,6 +36,7 @@ export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<
   const mine = tasks.filter((t) => t.kind !== "wait"), waiting = tasks.filter((t) => t.kind === "wait");
   const today = mine.filter((t) => t.due && t.due < end).sort((a, b) => a.priority - b.priority || a.due - b.due);
   const loose = mine.filter((t) => !t.due).sort((a, b) => a.priority - b.priority).slice(0, 3);
+  await freshNumbers(env, cfg);
   const parts = [`Chào buổi ${l.h < 11 ? "sáng" : l.h < 13 ? "trưa" : l.h < 18 ? "chiều" : "tối"} ${cfg.owner}.`];
   const acc = await accountFor(env, "calendar");
   if (acc)
@@ -47,10 +48,10 @@ export async function morningBrief(env: Env, cfg: Config, mark = true): Promise<
       const free = from < to ? freeSlots(ev.map((e) => [Date.parse(e.start.dateTime), Date.parse(e.end.dateTime)]), from, to) : [];
       if (free.length && (today.length || loose.length)) parts.push(`Khung trống: ${free.slice(0, 3).map(([a, b]) => `${hm(a)}–${hm(b)}`).join(", ")}. Nên làm trước: ${(today[0] ?? loose[0]).title}.`);
     } catch { /* the brief is still useful without the calendar */ }
-  if (today.length) parts.push(`Việc hôm nay:\n${today.slice(0, 8).map((t) => taskLine(t, cfg.tz)).join("\n")}`);
+  if (today.length) parts.push(`VIỆC HÔM NAY\n\n${await taskList(env, cfg, today.slice(0, 8))}`);
   else parts.push("Hôm nay chưa có việc nào có hạn.");
-  if (loose.length) parts.push(`Chưa có giờ:\n${loose.map((t) => taskLine(t, cfg.tz)).join("\n")}`);
-  if (waiting.length) parts.push(`Đang chờ người khác:\n${waiting.slice(0, 6).map((t) => taskLine(t, cfg.tz)).join("\n")}`);
+  if (loose.length) parts.push(`CHƯA CÓ GIỜ\n\n${await taskList(env, cfg, loose)}`);
+  if (waiting.length) parts.push(`ĐANG CHỜ\n\n${await taskList(env, cfg, waiting.slice(0, 6))}`);
   const pend = await pendingLine(env), mails = await mailDigest(env, mark);
   if (pend) parts.push(pend);
   if (mails) parts.push(`Mail mới. ${mails}`);
@@ -66,8 +67,9 @@ export async function eveningBrief(env: Env, cfg: Config): Promise<string> {
   const l = local(Date.now(), cfg.tz), start = toUtc(l.y, l.m, l.d, 0, 0, cfg.tz);
   const done = (await one(env, "SELECT COUNT(*) n FROM tasks WHERE status = 'done' AND done_at >= ?", start))!.n;
   const left = (await openTasks(env)).filter((t) => t.kind !== "wait" && t.due && t.due < endOfDay(cfg.tz));
+  if (left.length) await freshNumbers(env, cfg);
   const parts = [`Cuối ngày: xong ${done} việc${left.length ? `, còn ${left.length}` : ""}.`];
-  if (left.length) parts.push(`${left.slice(0, 8).map((t) => taskLine(t, cfg.tz)).join("\n")}\nNhắn "dời hết" để chuyển sang 9:00 mai.`);
+  if (left.length) parts.push(`${await taskList(env, cfg, left.slice(0, 8))}\n\nNhắn "dời hết" để chuyển sang 9:00 mai.`);
   const pend = await pendingLine(env), mails = await mailDigest(env);
   if (pend) parts.push(pend);
   if (mails) parts.push(`Mail mới. ${mails}`);
