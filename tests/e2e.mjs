@@ -302,7 +302,11 @@ await check("briefs, clean-up and free chat run", async () => {
   assert.match(sent.at(-1).text, /Chào buổi sáng anh Nam/);
   await job("evening");
   await job("clean");
+  assert.match(await say("Bản tin hôm nay"), /Chào buổi sáng/);
+  assert.match(await say("hôm nay có việc gì không?"), /Chào buổi sáng/);
+  await sql("INSERT INTO chat (role, text, ts) VALUES ('janet', 'Gemini lỗi 400: cũ', 1)");
   assert.equal(await say("hôm nay thế nào"), "Dạ vâng.");
+  assert.ok(!aiCalls.at(-1).text.includes("lỗi 400"));
   assert.match(aiCalls.at(-1).system, /Xưng "em"/);
 });
 await check(`one run stays under the Free plan's 50 queries and 50 requests (max seen: ${load.db} queries, ${load.net} requests)`, async () => {

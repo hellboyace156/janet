@@ -42,7 +42,7 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   if ((arg = after(/^hoi\s*[:\s]\s*/)) !== null && arg) return answer(env, cfg, arg);
   if ((m = /^quen\s+#?(\d+)$/.exec(n))) return `Đã quên hẳn mục "${await forget(env, +m[1])}".`;
 
-  if (/^(viec|viec hom nay|danh sach viec)$/.test(n)) {
+  if (/^(xem )?(viec|viec hom nay|danh sach viec|cac viec)$/.test(n)) {
     const t = await openTasks(env);
     return t.length ? t.slice(0, 15).map((x) => taskLine(x, cfg.tz)).join("\n") : "Không có việc nào đang mở.";
   }
@@ -76,12 +76,13 @@ export async function handle(env: Env, cfg: Config, raw: string, opts: { origin:
   }
   if ((m = /^sua(?:\s+(\d+))?\s*[:\s]\s*/.exec(n))) return edit(env, m[1] ? +m[1] : await latestPending(env), text.slice(m[0].length));
   if ((m = /^(dung|sai)\s+(\d+)$/.exec(n))) return decideLearning(env, +m[2], m[1] === "dung");
-  if (/^(ban tin|tin sang|brief)$/.test(n)) return morningBrief(env, cfg, false);
+  if (/^(xem |cho xem )?(ban tin|tin sang|brief)( hom nay| sang nay| hom nay the nao)?$|^hom nay (co |lam )?(viec )?gi( khong)?( vay| the)?\??$/.test(n)) return morningBrief(env, cfg, false);
 
   if (!(await aiReady(env))) return `${cfg.me[0].toUpperCase()}${cfg.me.slice(1)} chưa hiểu câu này vì chưa có khoá Gemini.\n\n${HELP}`;
   const client = detectClient(await listClients(env), text);
   const { nodes } = await search(env, text, { clientId: client?.id ?? null }, 4);
-  const talk = (await all(env, "SELECT role, text FROM chat ORDER BY id DESC LIMIT 7")).reverse();
+  // Past error messages are left out, or the AI repeats a problem that is already solved.
+  const talk = (await all(env, "SELECT role, text FROM chat WHERE role = 'owner' OR text NOT LIKE 'Gemini %' ORDER BY id DESC LIMIT 7")).reverse();
   const tasks = (await openTasks(env)).slice(0, 8);
   const got = await aiJson<{ reply?: string; do?: string; text?: string }>(env, cfg, {
     kind: "trò chuyện", system: await persona(env, cfg), max: 1500,
