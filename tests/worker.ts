@@ -3,6 +3,8 @@ import app from "../worker/index.ts";
 import { getConfig, type Env } from "../worker/lib/core.ts";
 import { tick } from "../worker/features/rhythm.ts";
 
+export { GeminiRelay } from "../worker/relay.ts";
+
 export default {
   ...app,
   async fetch(req: Request, env: Env, ctx: ExecutionContext) {

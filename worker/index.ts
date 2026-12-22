@@ -459,6 +459,8 @@ app.post("/api/erase", async (c) => {
 
 app.all("/api/*", () => { throw new AppError("Không có đường dẫn này.", 404); });
 
+export { GeminiRelay } from "./relay.ts";
+
 export default {
   fetch: app.fetch,
   async scheduled(_e: ScheduledController, env: Env) {

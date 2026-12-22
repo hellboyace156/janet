@@ -1,10 +1,12 @@
 import { DEFAULTS, type Config } from "../../shared/config.ts";
+import type { GeminiRelay } from "../relay.ts";
 import { json, redact } from "./text.ts";
 import { inWindow, local } from "./time.ts";
 
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  GEMINI_RELAY: DurableObjectNamespace<GeminiRelay>;
   SETUP_CODE?: string;
   APP_KEY?: string;
   UPDATE_REPO?: string;
@@ -145,20 +147,17 @@ export async function ai(env: Env, cfg: Config, opts: { kind: string; system: st
   const used = await one(env, "SELECT SUM(calls) n FROM usage WHERE day = ?", day);
   if ((used?.n ?? 0) >= cfg.aiDailyCalls) throw new AppError("Đã chạm giới hạn lượt gọi AI trong ngày do bạn đặt.", 429);
   const model = opts.smart ? cfg.modelSmart : cfg.modelFast;
-  const res = await fetch(`${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": token },
-    signal: AbortSignal.timeout(45000),
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: redact(opts.system) }] },
-      contents: [{ role: "user", parts: [{ text: redact(opts.prompt) }] }],
-      generationConfig: { maxOutputTokens: opts.max ?? 2048, ...(opts.json ? { responseMimeType: "application/json" } : {}) },
-    }),
-  });
-  const data = (await res.json().catch(() => null)) as Row | null;
+  const url = `${env.GEMINI_API ?? "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const relay = env.GEMINI_RELAY.get(env.GEMINI_RELAY.idFromName("us"), { locationHint: "wnam" });
+  const res = await relay.call(url, token, JSON.stringify({
+    systemInstruction: { parts: [{ text: redact(opts.system) }] },
+    contents: [{ role: "user", parts: [{ text: redact(opts.prompt) }] }],
+    generationConfig: { maxOutputTokens: opts.max ?? 2048, ...(opts.json ? { responseMimeType: "application/json" } : {}) },
+  }));
+  const data = json<Row | null>(res.text, null);
   const tokens = data?.usageMetadata?.totalTokenCount ?? 0;
   await run(env, "INSERT INTO usage (day, kind, calls, tokens) VALUES (?, ?, 1, ?) ON CONFLICT (day, kind) DO UPDATE SET calls = calls + 1, tokens = tokens + excluded.tokens", day, opts.kind, tokens);
-  if (!res.ok) throw new AppError(res.status === 429 ? "Gemini báo hết lượt miễn phí lúc này." : `Gemini lỗi ${res.status}: ${String(data?.error?.message ?? "").slice(0, 200)}`, 502);
+  if (res.status !== 200) throw new AppError(res.status === 429 ? "Gemini báo hết lượt miễn phí lúc này." : `Gemini lỗi ${res.status}: ${String(data?.error?.message ?? "").slice(0, 200)}`, 502);
   const text = (data?.candidates?.[0]?.content?.parts ?? []).filter((p: Row) => !p.thought).map((p: Row) => p.text ?? "").join("");
   if (!text) throw new AppError("Gemini không trả về nội dung.", 502);
   return text;

@@ -17,6 +17,9 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Calls Gemini from the US: Google refuses it from Hong Kong, where Workers often run for callers in Vietnam.
+  "durable_objects": { "bindings": [{ "name": "GEMINI_RELAY", "class_name": "GeminiRelay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GeminiRelay"] }],
   // One tick a minute: reminders are always checked, at most one heavier job runs per tick
   // so a run stays inside the Free plan's CPU and query limits.
   "triggers": { "crons": ["* * * * *"] },

@@ -1,5 +1,5 @@
 # Pulls the newest JANET from the public template into this copy. Run it by hand from the Actions tab.
-# wrangler.jsonc is kept because it holds this copy's own database id; workflow files are kept because GitHub does not let this token change them.
+# In wrangler.jsonc only this copy's own name and database id are kept; workflow files are kept because GitHub does not let this token change them.
 name: Update JANET
 on:
   workflow_dispatch:
@@ -17,7 +17,12 @@ jobs:
           [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "UPDATE_REPO is empty in wrangler.jsonc"; exit 1; }
           [ "$repo" != "$GITHUB_REPOSITORY" ] || { echo "This is the template itself."; exit 0; }
           git clone --depth 1 "https://github.com/$repo" /tmp/new
-          rsync -a --delete --exclude .git --exclude .github --exclude wrangler.jsonc /tmp/new/ ./
+          name=$(grep -oP '"name":\s*"\K[^"]*' wrangler.jsonc | head -1)
+          db=$(grep -oP '"database_id":\s*"\K[^"]*' wrangler.jsonc)
+          dbname=$(grep -oP '"database_name":\s*"\K[^"]*' wrangler.jsonc)
+          [[ "$name$dbname" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[0-9a-f-]{36}$ ]] || { echo "Cannot read wrangler.jsonc"; exit 1; }
+          rsync -a --delete --exclude .git --exclude .github /tmp/new/ ./
+          sed -i "0,/\"name\": \"[^\"]*\"/s//\"name\": \"$name\"/; s/\"database_id\": \"[^\"]*\"/\"database_id\": \"$db\"/; s/\"database_name\": \"[^\"]*\"/\"database_name\": \"$dbname\"/" wrangler.jsonc
           version=$(grep -oP '"version":\s*"\K[0-9.]+' version.json)
           git config user.name "janet-update"
           git config user.email "janet-update@users.noreply.github.com"

@@ -1,0 +1,13 @@
+import { DurableObject } from "cloudflare:workers";
+
+/**
+ * Makes the Gemini call from a fixed region. A Worker runs in the data center nearest the caller, and from
+ * Vietnam that is often Hong Kong, where Google refuses Gemini ("User location is not supported").
+ * It keeps nothing: the key and the text only pass through.
+ */
+export class GeminiRelay extends DurableObject {
+  async call(url: string, key: string, body: string): Promise<{ status: number; text: string }> {
+    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(45000) });
+    return { status: res.status, text: await res.text() };
+  }
+}
